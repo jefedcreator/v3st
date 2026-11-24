@@ -3,13 +3,10 @@ import { db } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
 import type { ProviderMode } from "@/backend/integrations/beta-policy";
-import { TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
-import { toDbRaw } from "@/utils/asset-units";
 import { refForKey } from "@/backend/services/simulator/ramp";
 import { simChain } from "@/backend/services/simulator/chain";
 import { simulatedAddress } from "@/backend/services/wallets/simulated";
 import { walletService } from "@/backend/services/wallets";
-import { performManagedTransfer } from "@/backend/services/wallets/managed-transfers";
 import { CHAINS, type Chain } from "@/backend/services/wallets/chains";
 
 export interface SettlementProvider {
@@ -122,19 +119,3 @@ export const simulatedSettlement: SettlementProvider = {
     return { state: "pending", usdcSent: null, txHash: null };
   },
 };
-
-// Each payout owns a distinct escrow address. The test token's managed operator
-// moves its balance using the same durable transaction rail as wallet funding.
-export async function movePaystackTestTokens(input: {
-  key: string;
-  fromAddress: string;
-  toAddress: string;
-  amount: bigint;
-}) {
-  return performManagedTransfer({
-    key: input.key,
-    fromAddress: input.fromAddress,
-    toAddress: input.toAddress,
-    amount: toDbRaw(input.amount),
-  }, TESTNET_CHAIN_ID);
-}

@@ -14,8 +14,9 @@ import { acct } from "@/backend/services/ledger/accounts";
 import * as paystackConfig from "@/backend/services/ramp/paystack/config";
 import { createPaystackDeposits } from "@/backend/services/ramp/paystack/deposit";
 import type { PaystackFxQuote } from "@/backend/services/ramp/paystack/fx";
-import * as managedTransfers from "@/backend/services/wallets/managed-transfers";
-import { testnetWalletService } from "@/backend/services/wallets/testnet";
+import * as paystackVault from "@/backend/services/ramp/paystack/vault";
+import { RelayerCallRejected } from "@/backend/services/wallets/managed-transfers";
+import { executionAccounts } from "@/backend/services/wallets/execution-accounts";
 import { ProviderError } from "@/backend/services/ramp/errors";
 import { register, rampRegistry, reset } from "@/backend/services/ramp";
 import { simRamp } from "@/backend/services/simulator/ramp";
@@ -311,13 +312,13 @@ describe("Paystack test deposits", () => {
   async function installSyntheticPaystack() {
     const enabled = vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
     const expiresAt = new Date(now().getTime() + 60_000);
-    const quote = vi.fn(async (ngnAmount: bigint): Promise<PaystackFxQuote> => ({
+    const quote = vi.fn(async (chainId: number, ngnAmount: bigint): Promise<PaystackFxQuote> => ({
       ngnAmount,
       feeNgn,
       usdAmount,
       expiresAt,
-      rate: { kobo: 150_000n, microUsd: 1_000_000n },
-      source: { chainId: 31337, feedAddress: recipient, roundId: 3n, observedAt: now() },
+      rate: { kobo: 160_000n, microUsd: 1_000_000n },
+      source: { chainId, feedAddress: recipient, roundId: 3n, observedAt: now() },
     }));
     const verifyPayment = vi.fn(async (reference: string) => ({
       id: transactionId,
@@ -353,15 +354,15 @@ describe("Paystack test deposits", () => {
     };
     vi.spyOn(rampRegistry, "get").mockReturnValue(provider);
     vi.spyOn(rampRegistry, "forOrder").mockReturnValue(provider);
-    vi.spyOn(testnetWalletService, "ensureExecutionAccount").mockResolvedValue({
+    vi.spyOn(executionAccounts, "ensure").mockResolvedValue({
       accountAddress: recipient,
       wallet: await db.wallet.findUniqueOrThrow({ where: { userId_family: { userId: ada.id, family: "evm" } } }),
       custodyProfileId: "test",
     });
-    const mint = vi.spyOn(managedTransfers, "mintPaystackDeposit").mockResolvedValue(undefined);
+    const mint = vi.spyOn(paystackVault, "issueFromVault").mockResolvedValue({ status: "confirmed", txHash: "0x01" });
 
-    const create = (key = randomUUID()) => depositService.create(
-      ada.id, { ngn_amount: amountKobo }, key, { chain: "testnet", paystackCash: true },
+    const create = (key = randomUUID(), chain: "testnet" | "basesepolia" = "testnet") => depositService.create(
+      ada.id, { ngn_amount: amountKobo }, key, { chain, paystackCash: true },
     );
     const payment = (reference: string, overrides = {}) => ({
       id: transactionId, domain: "test", currency: "NGN", status: "success",
@@ -455,9 +456,63 @@ describe("Paystack test deposits", () => {
     expect(synthetic.verifyPayment).toHaveBeenCalledTimes(4);
     expect(synthetic.mint).toHaveBeenCalledTimes(2);
     expect(synthetic.mint.mock.calls[0]).toEqual(synthetic.mint.mock.calls[1]);
+    // The vault prices the net naira at the round the quote locked.
+    expect(synthetic.mint).toHaveBeenCalledWith({
+      chainId: 31337, orderId: order.id, to: recipient, netKobo: amountKobo - feeNgn, roundId: 3n, microUsd: usdAmount,
+    });
+    expect(synthetic.quote).toHaveBeenCalledWith(31337, amountKobo);
     expect(await ledgerService.balance(acct.userCash(ada.id, "testnet"))).toBe(usdAmount);
     expect(await appCashService.getDeposit(ada.id, order.id)).toMatchObject({ status: "completed", pay_to: null });
     expect((await appCashService.getDeposit(ada.id, order.id)).collection_instruction).toBeUndefined();
+  });
+
+  it("settles a Base Sepolia deposit through that network's vault and ledger", async () => {
+    const synthetic = await installSyntheticPaystack();
+    const { deposit } = await synthetic.create(randomUUID(), "basesepolia");
+    const order = await db.rampOrder.findUniqueOrThrow({ where: { id: deposit.id } });
+    expect(order).toMatchObject({ chain: "basesepolia", provider: "paystack", depositRecipient: recipient });
+    expect(synthetic.quote).toHaveBeenCalledWith(84532, amountKobo);
+
+    synthetic.verifyPayment.mockResolvedValueOnce(synthetic.payment(order.providerRef!));
+    await depositService.progress(order.id);
+    expect(synthetic.mint).toHaveBeenCalledWith({
+      chainId: 84532, orderId: order.id, to: recipient, netKobo: amountKobo - feeNgn, roundId: 3n, microUsd: usdAmount,
+    });
+    expect(await ledgerService.balance(acct.userCash(ada.id, "basesepolia"))).toBe(usdAmount);
+    expect(await ledgerService.balance(acct.userCash(ada.id, "testnet"))).toBe(0n);
+  });
+
+  it("alerts and retries without crediting when the vault rejects issuance", async () => {
+    const synthetic = await installSyntheticPaystack();
+    const { deposit } = await synthetic.create();
+    const order = await db.rampOrder.findUniqueOrThrow({ where: { id: deposit.id } });
+    synthetic.verifyPayment.mockResolvedValue(synthetic.payment(order.providerRef!));
+    synthetic.mint.mockRejectedValueOnce(new RelayerCallRejected("reserve too low"));
+
+    await expect(depositService.progress(order.id)).rejects.toThrow("RELAYER_CALL_REJECTED");
+    expect(await db.rampOrder.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ status: "received" });
+    expect(await db.operationalAlert.findFirst({ where: { dedupeKey: `paystack.vault_rejected:${order.id}` } })).toBeTruthy();
+    expect(await ledgerService.balance(acct.userCash(ada.id, "testnet"))).toBe(0n);
+
+    await depositService.progress(order.id);
+    expect((await depositService.get(ada.id, order.id)).status).toBe("settled");
+    expect(await ledgerService.balance(acct.userCash(ada.id, "testnet"))).toBe(usdAmount);
+  });
+
+  it("holds a deposit for review when a signed issuance reverts", async () => {
+    const synthetic = await installSyntheticPaystack();
+    const { deposit } = await synthetic.create();
+    const order = await db.rampOrder.findUniqueOrThrow({ where: { id: deposit.id } });
+    synthetic.verifyPayment.mockResolvedValue(synthetic.payment(order.providerRef!));
+    synthetic.mint.mockResolvedValueOnce({ status: "failed", txHash: "0x02" });
+
+    await depositService.progress(order.id);
+    expect(await db.rampOrder.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
+      status: "received", holdReason: "needs_review",
+    });
+    await depositService.progress(order.id);
+    expect(synthetic.mint).toHaveBeenCalledTimes(1);
+    expect(await ledgerService.balance(acct.userCash(ada.id, "testnet"))).toBe(0n);
   });
 
   it.each(["late", "mismatched"] as const)("records a %s payment and waits for its bound refund", async (kind) => {

@@ -106,12 +106,12 @@ The original Task 6 (verify a Base Sepolia feed or build a CRE receiver) is supe
 
 ### Task 6d — Vault-backed ramp on the customer chain
 
-**Files:** `src/backend/services/deposits/index.ts`, `src/backend/services/withdrawals/index.ts`, `src/backend/services/withdrawals/paystack.ts`, `src/backend/services/treasury/settlement.ts`, `src/backend/services/ledger/postings.ts`, `src/backend/services/app/cash.ts`, `src/backend/services/bank-accounts/index.ts`, `src/backend/services/reconciliation/onchain.ts`, `src/backend/services/reconciliation/index.ts`, and the integration tests for deposits, withdrawals, on-chain reconciliation, bank accounts and Paystack FX.
+**Files:** `src/backend/services/deposits/index.ts`, `src/backend/services/withdrawals/index.ts`, `src/backend/services/withdrawals/paystack.ts`, `src/backend/services/treasury/settlement.ts`, `src/backend/services/ledger/postings.ts`, `src/backend/services/app/cash.ts`, `src/backend/services/bank-accounts/index.ts`, `src/backend/services/reconciliation/onchain.ts`, `src/backend/services/reconciliation/index.ts`, `src/backend/services/orders/poller.ts`, `vitest.config.ts`, new `tests/helpers/ramp.ts`, and the integration tests for deposits, withdrawals, on-chain reconciliation, bank accounts and Paystack FX.
 
-- [ ] Paystack orders run on the order's managed chain (31337 or 84532), with recipients and payout wallets taken from that chain's execution account.
-- [ ] Deposits settle through `vault.issue`, and the ledger is credited only after the bound receipt. Payouts escrow to the vault, open a redemption, then settle, cancel or reverse it. The beta treasury and per-order escrow addresses are no longer used.
-- [ ] Reconciliation covers Paystack escrow in the vault on any managed chain. The generic treasury check for the local chain is restored.
-- [ ] Integration tests use the synthetic ₦1,600 round and cover issuance through the vault, redemption settlement, cancellation, reversal and a rejected redemption held for review.
+- [x] Paystack orders run on the order's managed chain (31337 or 84532), with recipients and payout wallets taken from that chain's execution account.
+- [x] Deposits settle through `vault.issue`, and the ledger is credited only after the bound receipt. Payouts escrow to the vault, open a redemption, then settle, cancel or reverse it. The beta treasury and per-order escrow addresses are no longer used.
+- [x] Reconciliation covers Paystack escrow in the vault on any managed chain. The generic treasury check for the local chain is restored.
+- [x] Integration tests use the synthetic ₦1,600 round and cover issuance through the vault, redemption settlement, cancellation, reversal and a rejected redemption held for review.
 
 ### Task 6e — Runbook and final verification
 

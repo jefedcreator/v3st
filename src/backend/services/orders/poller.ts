@@ -18,7 +18,7 @@ async function pollPaidPaystackPayouts(at: Date): Promise<number> {
       AND payout.kind = 'withdrawal'
       AND payout.direction = 'out'
       AND payout.status = 'paid'
-      AND payout.chain = 'testnet'
+      AND payout.chain IN ('testnet', 'basesepolia')
       AND payout."stockId" IS NULL
       AND payout."providerRef" <> ''
       AND (job.id IS NULL OR (

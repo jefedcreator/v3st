@@ -2,7 +2,7 @@ import type { RampOrder } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
 import { customerReference, toKobo } from "@/backend/services/app/format";
-import { customerChain } from "@/backend/services/app/network";
+import { customerChain, customerChainId } from "@/backend/services/app/network";
 import { appOnboardingService } from "@/backend/services/app/onboarding";
 import { bankAccountService } from "@/backend/services/bank-accounts";
 import { depositCheckout } from "@/backend/services/deposits/dto";
@@ -10,9 +10,9 @@ import { depositService } from "@/backend/services/deposits";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
 import { orderService } from "@/backend/services/orders";
-import { PAYSTACK_FX_MAX_AGE_SECONDS, paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
+import { paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
 import { PAYSTACK_CHECKOUT_UNAVAILABLE } from "@/backend/services/ramp/paystack/deposit";
-import { readAnvilUsdNgnFx } from "@/backend/services/ramp/paystack/fx";
+import { readRampFx } from "@/backend/services/ramp/paystack/fx";
 import { ratesService } from "@/backend/services/rates";
 import { scenarioService } from "@/backend/services/scenarios";
 import { securityService } from "@/backend/services/security";
@@ -75,8 +75,10 @@ class AppCashService {
     const chain = customerChain();
     let rate: Rate | null = null;
     try {
-      rate = chain === "testnet" && paystackCashEnabled()
-        ? (await readAnvilUsdNgnFx(PAYSTACK_FX_MAX_AGE_SECONDS)).rate
+      // The balance shows naira at the cash ramp's mirrored Chainlink rate. Binding
+      // quotes re-verify the round; this display read does not.
+      rate = paystackCashEnabled()
+        ? (await readRampFx(customerChainId(), { verifySource: false })).rate
         : (await ratesService.display()).payoutRate;
     } catch {
       rate = null;

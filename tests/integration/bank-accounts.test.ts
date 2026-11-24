@@ -136,13 +136,13 @@ describe("Paystack sandbox bank account", () => {
     });
   });
 
-  it("keeps the Paystack test bank out of Base Sepolia setup", async () => {
+  it("offers the Paystack test bank in Base Sepolia setup, where the vault settles cash", async () => {
     vi.stubEnv("APP_CUSTOMER_CHAIN", "basesepolia");
     vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
     const user = await makeVerifiedUser("ada_tier2");
-    expect(await bankAccountService.listBanks()).not.toContainEqual(bank);
-    await expect(bankAccountService.add(user.id, fixture)).rejects.toMatchObject({
-      code: "ACCOUNT_NOT_FOUND",
+    expect(await bankAccountService.listBanks()).toContainEqual(bank);
+    await expect(bankAccountService.add(user.id, fixture)).resolves.toMatchObject({
+      ...bank, resolved_name: "ADAEZE OBI",
     });
   });
 

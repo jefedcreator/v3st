@@ -34,6 +34,8 @@ export default defineConfig(({ mode }) => {
         BASE_SEPOLIA_KEEPER_PRIVATE_KEY: "",
         PAYSTACK_SECRET_KEY: "",
         PAYSTACK_CASH_ENABLED: "0",
+        // Tests never read Chainlink on Base mainnet; source reads use injected fixtures.
+        CHAINLINK_SOURCE_RPC_URL: "",
         SIMULATED_IDENTITY_SECRET: "vitest-simulated-identity-secret-0001",
         PAYCREST_SIM_WEBHOOK_SECRET: "paycrest-test-secret",
         RATE_LIMIT_SECRET: "vitest-rate-limit-secret-00000000000000001",

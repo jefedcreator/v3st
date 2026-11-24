@@ -220,6 +220,43 @@ export function payoutCollected(input: {
   };
 }
 
+// A Paystack payout settled: the reserved test dollars were redeemed through the
+// cash ramp vault, the ramp's external counterparty (the deposit side credits
+// cash from the same account).
+export function rampRedeemed(input: {
+  orderId: string;
+  userId: string;
+  chain: string;
+  amount: bigint;
+}): JournalInput {
+  return {
+    key: `paystack-payout:${input.orderId}:redeemed`,
+    kind: "rampRedeemed",
+    orderId: input.orderId,
+    entries: [
+      entry(acct.userReserved(input.userId, input.chain), acct.external("paystack", "USDC"), input.amount),
+    ],
+  };
+}
+
+// A settled Paystack payout was reversed: the vault repaid the redeemed test
+// dollars to the customer's cash.
+export function rampRedemptionReversed(input: {
+  orderId: string;
+  userId: string;
+  chain: string;
+  amount: bigint;
+}): JournalInput {
+  return {
+    key: `paystack-payout:${input.orderId}:reversed`,
+    kind: "rampRedemptionReversed",
+    orderId: input.orderId,
+    entries: [
+      entry(acct.external("paystack", "USDC"), acct.userCash(input.userId, input.chain), input.amount),
+    ],
+  };
+}
+
 export function payoutSubmitted(input: {
   orderId: string;
   provider: ProviderId;

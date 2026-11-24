@@ -20,13 +20,13 @@ import {
   payoutSubmitted,
   userFunded,
 } from "@/backend/services/ledger/postings";
-import type { CustomerChain } from "@/backend/services/app/network";
+import { chainIdForLedgerChain, type CustomerChain } from "@/backend/services/app/network";
 import { jobService } from "@/backend/services/jobs";
 import { RetryableError } from "@/backend/services/jobs/types";
 import { orderService } from "@/backend/services/orders";
 import { ProviderError } from "@/backend/services/ramp/errors";
-import { PAYSTACK_FX_MAX_AGE_SECONDS, paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
-import { readAnvilUsdNgnFx } from "@/backend/services/ramp/paystack/fx";
+import { paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
+import { readRampFx } from "@/backend/services/ramp/paystack/fx";
 import { isPaystackTestBank } from "@/backend/services/ramp/paystack/payout";
 import { PAYOUT_FEE_KOBO } from "@/backend/services/ramp/fees";
 import { rampRegistry } from "@/backend/services/ramp";
@@ -39,6 +39,7 @@ import { capacityService } from "@/backend/services/treasury/capacity";
 import { tradeService } from "@/backend/services/trades";
 import { CHAINS, type Chain } from "@/backend/services/wallets/chains";
 import { walletService } from "@/backend/services/wallets";
+import { executionAccounts } from "@/backend/services/wallets/execution-accounts";
 import { sha256Hex } from "@/utils";
 import { fromDbRaw, toDbRaw } from "@/utils/asset-units";
 import {
@@ -54,6 +55,8 @@ import { progressPaystackWithdrawal } from "./paystack";
 import { reduceRate, toWithdrawalDto, type WithdrawalDto, type WithdrawalQuoteDto } from "./dto";
 
 export type WithdrawalQuoteBody = { ngn_amount: bigint; stock_id?: string };
+
+const PAYSTACK_CHAINS: readonly string[] = ["testnet", "basesepolia"];
 
 class WithdrawalService {
   async quote(
@@ -79,8 +82,9 @@ class WithdrawalService {
     const chain = stockChain ?? opts?.chain ??
       ((await db.wallet.findFirst({ where: { userId, executionAddress: { not: null } } }))
         ? "testnet" : policy.defaultChain);
+    // The Paystack ramp settles on either managed network through its cash ramp vault.
     const usePaystack = opts?.paystackCash === true && !body.stock_id &&
-      chain === "testnet" && paystackCashEnabled();
+      PAYSTACK_CHAINS.includes(chain) && paystackCashEnabled();
     if (!usePaystack && bank.provider === "paystack") {
       throw new ForbiddenException("A supported bank account is required", "BANK_ACCOUNT_REQUIRED");
     }
@@ -88,7 +92,7 @@ class WithdrawalService {
       throw new ForbiddenException("A supported test bank account is required", "BANK_ACCOUNT_REQUIRED");
     }
     if (usePaystack) await controlsService.assertOpen("provider:paystack", "RAIL_UNAVAILABLE");
-    const fx = usePaystack ? await readAnvilUsdNgnFx(PAYSTACK_FX_MAX_AGE_SECONDS) : null;
+    const fx = usePaystack ? await readRampFx(chainIdForLedgerChain(chain)) : null;
     const provider = usePaystack ? null : await rampRegistry.selectForNewOrder("out");
     const providerQuote = provider ? await provider.quote("out", body.ngn_amount) : null;
     const rate = fx?.rate ?? providerQuote?.rate;
@@ -192,7 +196,7 @@ class WithdrawalService {
     }
     const paystack = quote.provider === "paystack";
     if (paystack && (
-      quote.providerMode !== "sandbox" || quote.chain !== "testnet" || quote.stockId ||
+      quote.providerMode !== "sandbox" || !PAYSTACK_CHAINS.includes(quote.chain) || quote.stockId ||
       !quote.quoteFeedAddress || !quote.quoteRoundId || !quote.quoteObservedAt
     )) {
       throw new ConflictException("Invalid withdrawal quote", "QUOTE_CHANGED");
@@ -201,6 +205,10 @@ class WithdrawalService {
       throw new ServiceUnavailableException("The payment sandbox is unavailable.", "RAIL_UNAVAILABLE");
     }
     if (paystack) await controlsService.assertOpen("provider:paystack", "RAIL_UNAVAILABLE");
+    // The payout escrows from the customer's execution account on the quote's network.
+    const payoutAccount = paystack
+      ? (await executionAccounts.ensure(userId, chainIdForLedgerChain(quote.chain))).accountAddress
+      : null;
     const settlementModel = paystack ? "direct_chain" : rampRegistry.get(quote.provider).settlementModel;
     if (!paystack && settlementModel !== "direct_chain") {
       const available = await capacityService.floatAvailable(quote.provider);
@@ -251,13 +259,10 @@ class WithdrawalService {
         if (bank.status !== "active" || !isPaystackTestBank(bank.bankCode, bank.accountNumber)) {
           throw new ForbiddenException("A supported test bank account is required", "BANK_ACCOUNT_REQUIRED");
         }
-        const wallet = await tx.wallet.findUnique({
-          where: { userId_family: { userId, family: "evm" } },
-        });
-        if (!wallet?.executionAddress) {
+        if (!payoutAccount) {
           throw new NotFoundException("Execution account not provisioned", "WALLET_NOT_READY");
         }
-        payoutWallet = wallet.executionAddress;
+        payoutWallet = payoutAccount;
       }
       const order = await tx.rampOrder.create({
         data: {

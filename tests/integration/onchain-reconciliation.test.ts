@@ -4,17 +4,15 @@ import { acct } from "@/backend/services/ledger/accounts";
 import { ledgerService } from "@/backend/services/ledger";
 import { cashReserved, depositReceivedDirect } from "@/backend/services/ledger/postings";
 import { orderService } from "@/backend/services/orders";
-import { movePaystackTestTokens } from "@/backend/services/treasury/settlement";
-import { walletService } from "@/backend/services/wallets";
-import { mintPaystackDeposit } from "@/backend/services/wallets/managed-transfers";
-import { paystackEscrowAddress, progressPaystackWithdrawal } from "@/backend/services/withdrawals/paystack";
-import { toDbRaw } from "@/utils/asset-units";
+import { escrowToVault, issueFromVault, rampKeys } from "@/backend/services/ramp/paystack/vault";
+import { progressPaystackWithdrawal } from "@/backend/services/withdrawals/paystack";
 import { controlsService } from "@/backend/services/controls";
 import { onchainChecks } from "@/backend/services/reconciliation/onchain";
 import { reconciliationService } from "@/backend/services/reconciliation";
 import { publicClientFor, rpcRequest } from "@/backend/services/onchain/testnet";
 import { testnetWalletService } from "@/backend/services/wallets/testnet";
 import { useTestDatabase } from "../helpers/db";
+import { relayFreshRound } from "../helpers/ramp";
 import { ensureTestnetNetwork, testnet } from "../helpers/testnet";
 import { fundCash, makeUserWithWallets } from "../helpers/factories";
 
@@ -55,33 +53,35 @@ describe("onchain reconciliation", () => {
   });
 });
 
-describe("Paystack movements at the Anvil reconciliation cutoff", () => {
+describe("Paystack vault movements at the Anvil reconciliation cutoff", () => {
   async function fixture() {
     const chain = await testnet();
     await ensureTestnetNetwork();
+    const round = await relayFreshRound();
     const user = await makeUserWithWallets();
     const wallet = await testnetWalletService.ensureExecutionAccount(user.id);
-    await walletService.ensureTreasuryWallets();
-    const treasury = paystackEscrowAddress(`treasury:${user.id}`);
-    await db.treasuryWallet.update({ where: { chain: "testnet" }, data: { address: treasury } });
+    // N16,000 buys exactly ten test dollars at the synthetic N1,600 round.
     const amount = 10_000_000n;
+    const grossKobo = 1_600_000n;
     async function order(kind: "withdrawal" | "deposit") {
       return db.rampOrder.create({ data: {
         userId: user.id, kind, direction: kind === "deposit" ? "in" : "out",
         status: kind === "deposit" ? "received" : "created",
         provider: "paystack", providerMode: "sandbox", settlementModel: "direct_chain",
         chain: "testnet", idempotencyKey: `${user.id}:${kind}`, requestHash: kind,
-        ngnAmount: 1_500_000n, netNgn: 1_490_000n, debitUsdc: amount,
+        ngnAmount: grossKobo, netNgn: grossKobo - 10_000n, debitUsdc: amount, feeNgn: 0n,
         usdAmount: amount, depositRecipient: wallet.accountAddress, paystackPayoutWallet: wallet.accountAddress,
+        quoteRoundId: round.source.roundId.toString(), quoteFeedAddress: round.source.feedAddress,
+        quoteObservedAt: round.source.observedAt,
       } });
     }
     function cashCheck(checks: Awaited<ReturnType<typeof onchainChecks>>) {
       return checks.find((check) => check.check.includes(`cash:${wallet.wallet.id}`));
     }
-    return { chain, user, wallet, treasury, amount, order, cashCheck };
+    return { chain, user, wallet, amount, grossKobo, round, order, cashCheck };
   }
 
-  it("counts confirmed escrow and real treasury during an interrupted ledger settlement", async () => {
+  it("counts escrow held in the vault and an interrupted settlement at the cutoff", async () => {
     const f = await fixture();
     const order = await f.order("withdrawal");
     await f.chain.mintSettlement(f.wallet.accountAddress, f.amount);
@@ -93,17 +93,12 @@ describe("Paystack movements at the Anvil reconciliation cutoff", () => {
     const runProgress = () => progressPaystackWithdrawal(order.id);
     await controlsService.set(db, { scope: "payouts", paused: true, reason: "test", actorId: null });
     await runProgress();
-    const key = `paystack-payout:${order.id}`;
-    expect(await db.localChainTransfer.findUnique({ where: { key: `${key}:escrow` } })).toBeNull();
+    expect(await db.localChainTransfer.findUnique({ where: { key: rampKeys.escrow(order.id) } })).toBeNull();
 
-    const escrow = paystackEscrowAddress(order.id);
-    // A confirmed transfer whose worker has not committed the stage can reconcile during the pause.
-    await movePaystackTestTokens({
-      key: `${key}:escrow`, fromAddress: f.wallet.accountAddress, toAddress: escrow, amount: f.amount,
-    });
+    // A confirmed escrow whose worker has not committed the stage can reconcile during the pause.
+    await escrowToVault({ chainId: 31337, orderId: order.id, account: f.wallet.accountAddress, microUsd: f.amount });
     let checks = await onchainChecks();
-    expect(f.cashCheck(checks)).toMatchObject({ observed: f.amount.toString(), status: "ok" });
-    expect(checks.find((check) => check.check.includes(`escrow:${order.id}`))).toMatchObject({ status: "ok" });
+    expect(f.cashCheck(checks)).toMatchObject({ expected: f.amount.toString(), observed: f.amount.toString(), status: "ok" });
     await runProgress();
     expect(await db.rampOrder.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ status: "funds_collected" });
     await controlsService.set(db, { scope: "payouts", paused: false, reason: "test", actorId: null });
@@ -119,21 +114,23 @@ describe("Paystack movements at the Anvil reconciliation cutoff", () => {
       interruption.mockRestore();
     }
 
+    // The vault settled the redemption on chain before the ledger booked the payout.
     checks = await onchainChecks();
     expect(f.cashCheck(checks)).toMatchObject({ expected: "0", observed: "0", status: "ok" });
-    expect(checks.find((check) => check.check === "treasury:testnet")).toMatchObject({
-      expected: f.amount.toString(), observed: f.amount.toString(), status: "ok",
-    });
     expect(await ledgerService.balance(acct.userReserved(f.user.id, "testnet"))).toBe(f.amount);
     await runProgress();
     expect(await ledgerService.balance(acct.userReserved(f.user.id, "testnet"))).toBe(0n);
+    expect(await ledgerService.balance(acct.external("paystack", "USDC"))).toBe(f.amount);
     expect((await reconciliationService.run(new Date())).status).toBe("balanced");
   });
 
-  it("compares through a confirmed deposit mint before credit and still detects unexplained tokens", async () => {
+  it("compares through a confirmed vault issuance before credit and still detects unexplained tokens", async () => {
     const f = await fixture();
     const order = await f.order("deposit");
-    await mintPaystackDeposit(order.id, f.wallet.accountAddress, toDbRaw(f.amount));
+    await issueFromVault({
+      chainId: 31337, orderId: order.id, to: f.wallet.accountAddress,
+      netKobo: f.grossKobo, roundId: f.round.source.roundId, microUsd: f.amount,
+    });
     expect(f.cashCheck(await onchainChecks())).toMatchObject({
       expected: f.amount.toString(), observed: f.amount.toString(), status: "ok",
     });
@@ -150,5 +147,14 @@ describe("Paystack movements at the Anvil reconciliation cutoff", () => {
       await tx.rampOrder.update({ where: { id: order.id }, data: { status: "settled" } });
     });
     expect(f.cashCheck(await onchainChecks())).toMatchObject({ status: "breach", delta: "1" });
+  });
+
+  it("refuses an issuance whose amount differs from the vault's price", async () => {
+    const f = await fixture();
+    const order = await f.order("deposit");
+    await expect(issueFromVault({
+      chainId: 31337, orderId: order.id, to: f.wallet.accountAddress,
+      netKobo: f.grossKobo, roundId: f.round.source.roundId, microUsd: f.amount + 1n,
+    })).rejects.toMatchObject({ code: "OPERATION_UNRESOLVED" });
   });
 });

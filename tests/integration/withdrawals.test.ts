@@ -15,6 +15,8 @@ import { simRamp } from "@/backend/services/simulator/ramp";
 import { walletService } from "@/backend/services/wallets";
 import { withdrawalService } from "@/backend/services/withdrawals";
 import { controlsService } from "@/backend/services/controls";
+import { cashRampVaultAbi } from "@/backend/services/onchain/abis";
+import { publicClientFor } from "@/backend/services/onchain/testnet";
 
 import { useTestDatabase } from "../helpers/db";
 import {
@@ -25,6 +27,7 @@ import {
   seedFloat,
   seedTreasury,
 } from "../helpers/factories";
+import { relayFreshRound, vaultState } from "../helpers/ramp";
 import { ensureTestnetNetwork, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
 import { drainJobs } from "../helpers/worker";
@@ -197,7 +200,7 @@ describe("Paystack testnet cash withdrawals", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  async function startWithdrawal() {
+  async function startWithdrawal(opts: { skewRate?: boolean } = {}) {
     await ensureTestnetNetwork();
     const chain = await testnet();
     const { accountAddress: wallet } = await testnetWalletService.ensureExecutionAccount(ada.id);
@@ -207,12 +210,13 @@ describe("Paystack testnet cash withdrawals", () => {
       where: { userId: ada.id },
       data: { bankCode: "057", accountNumber: "1000000001", bankName: "Zenith Bank" },
     });
+    const round = await relayFreshRound();
     const selection = vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
-    const fx = vi.spyOn(paystackFx, "readAnvilUsdNgnFx").mockResolvedValue({
-      rate: { kobo: 150_000n, microUsd: 1_000_000n },
-      source: { chainId: 31337, feedAddress: chain.settlement, roundId: 42n, observedAt: new Date("2026-11-13T09:00:00Z") },
-    });
+    // A skewed rate prices the debit away from the mirrored round, which the vault refuses.
+    const quoted = opts.skewRate ? { ...round, rate: { ...round.rate, microUsd: round.rate.microUsd + 1n } } : round;
+    const fx = vi.spyOn(paystackFx, "readRampFx").mockResolvedValue(quoted);
     const quote = await withdrawalService.quote(ada.id, { ngn_amount: 500_000n }, { chain: "testnet", paystackCash: true });
+    expect(fx).toHaveBeenCalledWith(31337);
     const { withdrawal } = await withdrawalService.confirm(ada.id, quote.id, "paystack-test-key");
     const id = withdrawal.id;
     const debit = BigInt(quote.debit_usdc);
@@ -237,22 +241,32 @@ describe("Paystack testnet cash withdrawals", () => {
       where: { key: { startsWith: key } }, select: { key: true }, orderBy: { key: "asc" },
     });
 
-    expect(await load()).toMatchObject({ provider: "paystack", providerMode: "sandbox", quoteRoundId: "42", netNgn: net });
+    expect(await load()).toMatchObject({
+      provider: "paystack", providerMode: "sandbox", quoteRoundId: round.source.roundId.toString(), netNgn: net,
+    });
     expect(await reserved()).toBe(debit);
     expect(await chain.settlementBalance(wallet)).toBe(amount);
-    await progress();
-    expect(await load()).toMatchObject({ status: "funds_collected", providerRef: reference });
-    expect(await chain.settlementBalance(wallet)).toBe(amount - debit);
-    expect(await reserved()).toBe(debit);
-    expect(createRecipient).not.toHaveBeenCalled();
-    expect(initiateTransfer).not.toHaveBeenCalled();
-    await progress();
-    expect(await load()).toMatchObject({ status: "submitted", paystackRecipientCode: recipient.recipient_code });
-    expect(initiateTransfer).not.toHaveBeenCalled();
+    const before = await vaultState();
     return {
       chain, wallet, progress, load, cash, reserved, operations, debit, net, reference, key,
-      transfer, verifyTransfer, initiateTransfer,
+      transfer, verifyTransfer, initiateTransfer, createRecipient, before,
     };
+  }
+
+  // Escrows into the vault, opens the redemption and creates the Paystack recipient.
+  async function submitWithdrawal() {
+    const w = await startWithdrawal();
+    await w.progress();
+    expect(await w.load()).toMatchObject({ status: "funds_collected", providerRef: w.reference });
+    expect(await w.chain.settlementBalance(w.wallet)).toBe(amount - w.debit);
+    expect(await vaultState()).toMatchObject({ available: w.before.available, locked: w.before.locked + w.debit });
+    expect(await w.reserved()).toBe(w.debit);
+    expect(w.createRecipient).not.toHaveBeenCalled();
+    expect(w.initiateTransfer).not.toHaveBeenCalled();
+    await w.progress();
+    expect(await w.load()).toMatchObject({ status: "submitted", paystackRecipientCode: recipient.recipient_code });
+    expect(w.initiateTransfer).not.toHaveBeenCalled();
+    return w;
   }
 
   it("keeps legacy withdrawal quotes on their existing provider when the cash opt-in is enabled", async () => {
@@ -264,8 +278,18 @@ describe("Paystack testnet cash withdrawals", () => {
     expect(selection).not.toHaveBeenCalled();
   });
 
-  it("settles a timed-out transfer by verification and resumes a confirmed treasury move", async () => {
+  it("prices the debit at the mirrored round, exactly as the vault does", async () => {
     const w = await startWithdrawal();
+    const order = await w.load();
+    const [owed] = await publicClientFor().readContract({
+      address: w.before.vault, abi: cashRampVaultAbi, functionName: "quoteRedemption",
+      args: [order.ngnAmount, BigInt(order.quoteRoundId!)],
+    });
+    expect(owed).toBe(w.debit);
+  });
+
+  it("settles a timed-out transfer by verification and resumes a confirmed vault settlement", async () => {
+    const w = await submitWithdrawal();
     w.verifyTransfer.mockRejectedValueOnce(new PaystackHttpError(404));
     w.initiateTransfer.mockRejectedValueOnce(new PaystackHttpError(408));
     await expect(w.progress()).rejects.toMatchObject({ code: "PAYSTACK_HTTP_408" });
@@ -273,7 +297,7 @@ describe("Paystack testnet cash withdrawals", () => {
       reference: w.reference, recipient: recipient.recipient_code, amountKobo: w.net,
     });
     expect(await w.reserved()).toBe(w.debit);
-    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }]);
+    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }, { key: `${w.key}:open` }]);
 
     await w.progress();
     expect(await w.load()).toMatchObject({ status: "submitted", paystackPayoutStage: "success" });
@@ -285,16 +309,21 @@ describe("Paystack testnet cash withdrawals", () => {
     expect(await w.load()).toMatchObject({ status: "paid", bankReference: "TRF_test" });
     expect(await w.reserved()).toBe(0n);
     expect(await w.cash()).toBe(amount - w.debit);
+    expect(await ledgerService.balance(acct.external("paystack", "USDC"))).toBe(w.debit);
     expect(w.initiateTransfer).toHaveBeenCalledTimes(1);
-    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }, { key: `${w.key}:treasury` }]);
+    expect(await w.operations()).toEqual([
+      { key: `${w.key}:escrow` }, { key: `${w.key}:open` }, { key: `${w.key}:settle` },
+    ]);
+    // The redeemed test dollars rejoin the vault's reserve.
+    expect(await vaultState()).toMatchObject({ available: w.before.available + w.debit, locked: w.before.locked });
   });
 
   it("holds escrow for a mismatched response and releases a verified failure once", async () => {
-    const w = await startWithdrawal();
+    const w = await submitWithdrawal();
     w.verifyTransfer.mockResolvedValueOnce({ ...w.transfer, amount: Number(w.net) + 1, recipient });
     await expect(w.progress()).rejects.toMatchObject({ code: "PAYSTACK_TRANSFER_MISMATCH" });
     expect(await w.reserved()).toBe(w.debit);
-    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }]);
+    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }, { key: `${w.key}:open` }]);
 
     w.verifyTransfer.mockResolvedValue({ ...w.transfer, status: "failed", recipient });
     await w.progress();
@@ -304,18 +333,21 @@ describe("Paystack testnet cash withdrawals", () => {
     expect(await w.chain.settlementBalance(w.wallet)).toBe(amount);
     expect(await w.cash()).toBe(amount);
     expect(await w.reserved()).toBe(0n);
-    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }, { key: `${w.key}:release` }]);
+    expect(await w.operations()).toEqual([
+      { key: `${w.key}:escrow` }, { key: `${w.key}:open` }, { key: `${w.key}:release` },
+    ]);
+    expect(await vaultState()).toMatchObject({ available: w.before.available, locked: w.before.locked });
   });
 
   it("holds escrow after an initiation rejection until a verified transfer is conclusive", async () => {
-    const w = await startWithdrawal();
+    const w = await submitWithdrawal();
     w.verifyTransfer.mockRejectedValueOnce(new PaystackHttpError(404));
     w.initiateTransfer.mockRejectedValueOnce(new PaystackHttpError(400));
 
     await w.progress();
     expect(await w.load()).toMatchObject({ status: "submitted", holdReason: "needs_review" });
     expect(await w.reserved()).toBe(w.debit);
-    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }]);
+    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }, { key: `${w.key}:open` }]);
 
     w.verifyTransfer.mockResolvedValue({ ...w.transfer, status: "blocked", recipient });
     await w.progress();
@@ -327,7 +359,7 @@ describe("Paystack testnet cash withdrawals", () => {
   });
 
   it("records and reconciles one compensating operation after a paid transfer reverses", async () => {
-    const w = await startWithdrawal();
+    const w = await submitWithdrawal();
     await w.progress();
     await w.progress();
     expect(await w.load()).toMatchObject({ status: "paid" });
@@ -339,9 +371,31 @@ describe("Paystack testnet cash withdrawals", () => {
     await w.progress();
     expect(await w.load()).toMatchObject({ status: "reversed" });
     expect(await w.cash()).toBe(amount);
+    expect(await ledgerService.balance(acct.external("paystack", "USDC"))).toBe(0n);
     expect(await w.chain.settlementBalance(w.wallet)).toBe(amount);
     expect(await w.operations()).toEqual([
-      { key: `${w.key}:escrow` }, { key: `${w.key}:reversal` }, { key: `${w.key}:treasury` },
+      { key: `${w.key}:escrow` }, { key: `${w.key}:open` }, { key: `${w.key}:reversal` }, { key: `${w.key}:settle` },
     ]);
+    expect(await vaultState()).toMatchObject({ available: w.before.available, locked: w.before.locked });
+  });
+
+  it("holds an escrowed payout for review when the vault refuses its price", async () => {
+    const w = await startWithdrawal({ skewRate: true });
+    await w.progress();
+    expect(await w.load()).toMatchObject({
+      status: "created", holdReason: "needs_review", failureReason: "PAYSTACK_REDEMPTION_REJECTED",
+    });
+    expect(await db.operationalAlert.findFirst({
+      where: { dedupeKey: `paystack.redemption_rejected:${(await w.load()).id}` },
+    })).toBeTruthy();
+    // The escrow sits in the vault, unlocked, and the reservation stays on the ledger.
+    expect(await w.chain.settlementBalance(w.wallet)).toBe(amount - w.debit);
+    expect(await vaultState()).toMatchObject({ locked: w.before.locked });
+    expect(await w.reserved()).toBe(w.debit);
+    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }]);
+
+    await w.progress();
+    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }]);
+    expect(w.createRecipient).not.toHaveBeenCalled();
   });
 });
