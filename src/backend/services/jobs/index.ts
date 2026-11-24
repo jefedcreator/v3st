@@ -87,21 +87,19 @@ class JobService {
   }
 
   async complete(job: Job, at: Date): Promise<void> {
-    const current = await db.job.findUniqueOrThrow({ where: { id: job.id } });
-    const data: Prisma.JobUpdateInput = {
-      status: "done",
-      attempts: 0,
-      lockedBy: null,
-      lockedUntil: null,
-      rearmAt: null,
-      lastError: null,
-      updatedAt: at,
-    };
-    if (current.rearmAt) {
-      data.status = "pending";
-      data.runAt = current.rearmAt;
-    }
-    await db.job.update({ where: { id: job.id }, data });
+    // Read and clear rearmAt under the same row lock used by enqueue's upsert.
+    await db.$executeRaw`
+      UPDATE "jobs"
+      SET status = CASE WHEN "rearmAt" IS NULL THEN 'done'::"JobStatus" ELSE 'pending'::"JobStatus" END,
+          "runAt" = COALESCE("rearmAt", "runAt"),
+          attempts = 0,
+          "lockedBy" = NULL,
+          "lockedUntil" = NULL,
+          "rearmAt" = NULL,
+          "lastError" = NULL,
+          "updatedAt" = (${at}::timestamptz AT TIME ZONE 'UTC')
+      WHERE id = ${job.id}
+    `;
   }
 
   async fail(job: Job, error: unknown, at: Date): Promise<void> {

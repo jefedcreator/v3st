@@ -1,3 +1,5 @@
+import { setTimeout } from "node:timers/promises";
+
 import { expect, it } from "vitest";
 
 import { now } from "@/backend/clock";
@@ -54,6 +56,49 @@ it("reruns a job re-armed while it was running", async () => {
   await jobService.complete(job!, now());
   const after = await db.job.findUniqueOrThrow({ where: { key: "reconcile.run:running-rearm" } });
   expect(after.status).toBe("pending");
+});
+
+it("preserves a rearm that commits while completion waits on the job row", async () => {
+  setNow("2026-11-13T07:00:00Z");
+  const input = { kind: "payout.progress", subjectId: "paid-paystack-payout" } as const;
+  const runAt = new Date(now().getTime() + 60_000);
+  await jobService.enqueue(db, input);
+  const [job] = await jobService.claim("w1", 1, now());
+  expect(job).toBeDefined();
+
+  let completion: Promise<void> | undefined;
+  try {
+    await withTx(async (tx) => {
+      await jobService.enqueue(tx, { ...input, runAt });
+      completion = jobService.complete(job!, now());
+      void completion.catch(() => undefined);
+
+      // Wait for completion to reach the row before allowing the rearm to commit.
+      const deadline = performance.now() + 3_000;
+      while (performance.now() < deadline) {
+        const [activity] = await tx.$queryRaw<Array<{ blocked: boolean }>>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+          ) AS blocked
+        `;
+        if (activity?.blocked) return;
+        await setTimeout(10);
+      }
+      throw new Error("Completion did not reach the locked job row");
+    });
+  } finally {
+    await completion;
+  }
+
+  expect(await db.job.findUniqueOrThrow({ where: { id: job!.id } })).toMatchObject({
+    status: "pending",
+    runAt,
+    attempts: 0,
+    lockedBy: null,
+    lockedUntil: null,
+    rearmAt: null,
+  });
 });
 
 it("dead-letters after ten attempts and raises one alert", async () => {

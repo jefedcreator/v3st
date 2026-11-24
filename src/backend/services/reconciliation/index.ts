@@ -96,6 +96,8 @@ class ReconciliationService {
     await pollOpenWork(now());
     const orders = await db.rampOrder.findMany({
       where: {
+        // Paystack refreshes through the durable progress jobs queued by pollOpenWork.
+        provider: { not: "paystack" },
         status: { in: ["created", "awaiting_transfer", "received", "funds_collected", "submitted", "reversed"] },
       },
     });

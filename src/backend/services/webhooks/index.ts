@@ -1,3 +1,7 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+
+import { env, paystackTestKeySchema } from "@/env";
 import { Prisma, type ProviderId } from "@/server/prisma";
 import { db, withTx } from "@/server/db";
 import { now } from "@/backend/clock";
@@ -6,9 +10,72 @@ import { alertService } from "@/backend/services/alerts";
 import { jobService } from "@/backend/services/jobs";
 import { sha256Hex } from "@/utils";
 import { parseProviderJson } from "@/utils/money";
-import { NotFoundException, UnauthorizedException } from "@/utils/exceptions";
+import { BadRequestException, NotFoundException, UnauthorizedException } from "@/utils/exceptions";
+
+const paystackJobPrefix = "paystack-event:";
+const paystackEventSchema = z.object({
+  event: z.enum(["charge.success", "transfer.success", "transfer.failed", "transfer.reversed"]),
+  data: z.object({
+    domain: z.literal("test"),
+    reference: z.string().min(1).max(255),
+  }),
+});
+
+const paystackHintSchema = z.object({
+  ref: z.string().min(1),
+  direction: z.enum(["in", "out"]),
+});
 
 class WebhookService {
+  async acceptPaystack(headers: Headers, rawBody: Uint8Array): Promise<{ duplicate: boolean }> {
+    const key = paystackTestKeySchema.safeParse(env.PAYSTACK_SECRET_KEY);
+    if (env.APP_STAGE !== "beta" || !key.success) {
+      throw new NotFoundException("Webhook endpoint is not configured");
+    }
+    const signature = headers.get("x-paystack-signature");
+    if (!signature || !/^[a-f0-9]{128}$/i.test(signature)) {
+      throw new UnauthorizedException("Invalid webhook signature");
+    }
+    const supplied = Buffer.from(signature, "hex");
+    const expected = createHmac("sha512", key.data).update(rawBody).digest();
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      throw new UnauthorizedException("Invalid webhook signature");
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBody));
+    } catch {
+      throw new BadRequestException("Invalid Paystack webhook");
+    }
+    const result = paystackEventSchema.safeParse(payload);
+    if (!result.success) throw new BadRequestException("Invalid Paystack test webhook");
+
+    const { event, data } = result.data;
+    const ref = data.reference;
+    const direction = event === "charge.success" ? "in" : "out";
+    const eventKey = `${event}:${sha256Hex(ref)}`;
+    return withTx(async (tx) => {
+      const inserted = await tx.webhookEvent.createMany({
+        data: {
+          provider: "paystack",
+          eventKey,
+          payload: { event, ref, direction },
+          signatureValid: true,
+          providerMode: "sandbox",
+          receivedAt: now(),
+        },
+        skipDuplicates: true,
+      });
+      if (inserted.count === 0) return { duplicate: true };
+      await jobService.enqueue(tx, {
+        kind: "webhook.process",
+        subjectId: `${paystackJobPrefix}${eventKey}`,
+      });
+      return { duplicate: false };
+    });
+  }
+
   async accept(
     provider: ProviderId,
     headers: Headers,
@@ -96,7 +163,12 @@ class WebhookService {
     });
   }
 
-  async process(eventKey: string): Promise<void> {
+  async process(subjectId: string): Promise<void> {
+    if (subjectId.startsWith(paystackJobPrefix)) {
+      await this.processPaystack(subjectId.slice(paystackJobPrefix.length));
+      return;
+    }
+    const eventKey = subjectId;
     const event = await db.webhookEvent.findFirst({ where: { eventKey } });
     if (!event) return;
     const payload = event.payload as {
@@ -133,6 +205,43 @@ class WebhookService {
     await db.webhookEvent.update({
       where: { id: event.id },
       data: { processedAt: now() },
+    });
+  }
+
+  private async processPaystack(eventKey: string): Promise<void> {
+    const event = await db.webhookEvent.findUnique({
+      where: { provider_eventKey: { provider: "paystack", eventKey } },
+    });
+    if (!event || event.processedAt || !event.signatureValid || event.providerMode !== "sandbox") return;
+    const hint = paystackHintSchema.parse(event.payload);
+    const order = await db.rampOrder.findFirst({
+      where: {
+        provider: event.provider,
+        providerMode: event.providerMode,
+        providerRef: hint.ref,
+        direction: hint.direction,
+      },
+    });
+    if (!order) {
+      await alertService.raise(db, {
+        kind: "webhook.unmatched",
+        severity: "warning",
+        dedupeKey: `webhook.unmatched:paystack:${eventKey}`,
+        message: "Paystack webhook matched no order",
+        context: { provider: event.provider, eventKey },
+      });
+    }
+
+    await withTx(async (tx) => {
+      const updated = await tx.webhookEvent.updateMany({
+        where: { id: event.id, processedAt: null },
+        data: { processedAt: now() },
+      });
+      if (updated.count === 0 || !order) return;
+      await jobService.enqueue(tx, {
+        kind: order.kind === "deposit" ? "deposit.progress" : "payout.progress",
+        subjectId: order.id,
+      });
     });
   }
 }
