@@ -2,103 +2,150 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
-import { anvilUsdNgnFeedAddress } from "@/backend/services/onchain/manifests";
+import { CHAINLINK_NGN_USD } from "@/backend/integrations/chainlink";
+import { rampContracts } from "@/backend/services/onchain/manifests";
 import { PAYOUT_FEE_KOBO, payInFeeKobo } from "@/backend/services/ramp/fees";
+import { chainlinkSource } from "@/backend/services/ramp/paystack/chainlink-source";
 import {
-  quoteAnvilPaystackPayIn,
-  quoteAnvilPaystackPayout,
-  readAnvilUsdNgnFx,
+  quotePaystackPayIn,
+  quotePaystackPayout,
+  rateFromNgnUsdAnswer,
+  readRampFx,
 } from "@/backend/services/ramp/paystack/fx";
 import { ngnToUsd, usdToNgn } from "@/utils/money";
 
-const { readContract } = vi.hoisted(() => ({ readContract: vi.fn() }));
+const { readContract, sourceRound } = vi.hoisted(() => ({ readContract: vi.fn(), sourceRound: vi.fn() }));
 vi.mock("@/backend/services/onchain/chains", () => ({
   publicClientOn: () => ({ readContract }),
 }));
 vi.mock("@/backend/services/onchain/manifests", () => ({
-  anvilUsdNgnFeedAddress: vi.fn(),
+  rampContracts: vi.fn(),
+}));
+vi.mock("@/backend/services/ramp/paystack/chainlink-source", () => ({
+  chainlinkSource: vi.fn(),
 }));
 vi.mock("@/backend/clock", () => ({ now: vi.fn() }));
 
-const feedAddress = "0x0000000000000000000000000000000000000001";
+const LOCAL = 31337;
+const SEPOLIA = 84532;
+const mirror = "0x0000000000000000000000000000000000000001";
 const timestamp = 1_800_000_000n;
 const at = new Date(Number(timestamp) * 1_000);
-const answer = 150_000_000_000n;
-const maxAgeSeconds = 60;
+// 62,500 at 8 decimals is $0.000625 per naira: N1,600 per test dollar.
+const answer = 62_500n;
+const maxAgeSeconds = policy.paystack.fx.maxObservationAgeSeconds;
 type Round = [bigint, bigint, bigint, bigint, bigint];
 
-function mockFeed(round: Round = [7n, answer, timestamp, timestamp, 7n], decimals = 8) {
-  readContract.mockImplementation(async ({ functionName }) => {
-    if (functionName === "decimals") return decimals;
-    if (functionName === "latestRoundData") return round;
-    throw new Error(`Unexpected feed call: ${functionName}`);
+type Feed = {
+  round?: Round;
+  decimals?: number;
+  description?: string;
+  sourceChainId?: bigint;
+  sourceFeed?: string;
+};
+
+function mockFeed(feed: Feed = {}) {
+  const values: Record<string, unknown> = {
+    decimals: feed.decimals ?? 8,
+    description: feed.description ?? "NGN / USD",
+    sourceChainId: feed.sourceChainId ?? 8453n,
+    sourceFeed: feed.sourceFeed ?? CHAINLINK_NGN_USD.proxy,
+    latestRoundData: feed.round ?? [7n, answer, timestamp, timestamp, 7n],
+  };
+  readContract.mockImplementation(async ({ functionName }: { functionName: string }) => {
+    if (!(functionName in values)) throw new Error(`Unexpected feed call: ${functionName}`);
+    return values[functionName];
   });
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(now).mockReturnValue(at);
-  vi.mocked(anvilUsdNgnFeedAddress).mockReturnValue(feedAddress);
+  vi.mocked(rampContracts).mockReturnValue({
+    deploymentId: "dep", mirror, vault: "0x0000000000000000000000000000000000000002",
+    token: "0x0000000000000000000000000000000000000003",
+  });
+  vi.mocked(chainlinkSource).mockReturnValue({ latestRound: vi.fn(), round: sourceRound });
   mockFeed();
 });
 
-describe("Paystack Anvil FX", () => {
-  it("reads both feed methods and returns the exact rate and source", async () => {
-    const fx = await readAnvilUsdNgnFx(maxAgeSeconds);
+describe("Paystack NGN / USD quotes", () => {
+  it("inverts the dollars-per-naira answer into the kobo : micro-dollar rate", async () => {
+    const fx = await readRampFx(LOCAL);
 
-    expect(readContract).toHaveBeenCalledWith(expect.objectContaining({ address: feedAddress, functionName: "decimals" }));
-    expect(readContract).toHaveBeenCalledWith(expect.objectContaining({ address: feedAddress, functionName: "latestRoundData" }));
     expect(fx).toEqual({
-      rate: { kobo: 15_000_000_000_000n, microUsd: 100_000_000_000_000n },
-      source: { chainId: 31337, feedAddress, roundId: 7n, observedAt: at },
+      rate: { kobo: 10_000_000_000n, microUsd: 62_500_000_000n },
+      source: { chainId: LOCAL, feedAddress: mirror, roundId: 7n, observedAt: at },
     });
-    expect(ngnToUsd(150_000n, fx.rate, "floor")).toBe(1_000_000n);
-    expect(usdToNgn(1_001n, fx.rate, "floor")).toBe(150n);
+    expect(ngnToUsd(160_000n, fx.rate, "floor")).toBe(1_000_000n);
+    expect(usdToNgn(1_001n, fx.rate, "floor")).toBe(160n);
+    expect(sourceRound).not.toHaveBeenCalled();
+  });
+
+  it("prices the live Chainlink observation at N1,365.52 per dollar", () => {
+    const rate = rateFromNgnUsdAnswer(73_232n, 8);
+    expect(usdToNgn(1_000_000n, rate, "floor")).toBe(136_552n);
+    expect(ngnToUsd(136_553n, rate, "floor")).toBe(1_000_004n);
   });
 
   it("applies the existing pay-in fee before converting and returns the expiry and source", async () => {
-    const grossKobo = 150_000n;
-    const quote = await quoteAnvilPaystackPayIn(grossKobo, maxAgeSeconds);
+    const grossKobo = 160_000n;
+    const quote = await quotePaystackPayIn(LOCAL, grossKobo);
 
     expect(quote.ngnAmount).toBe(grossKobo);
     expect(quote.feeNgn).toBe(payInFeeKobo(grossKobo));
     expect(quote.usdAmount).toBe(ngnToUsd(grossKobo - quote.feeNgn, quote.rate, "floor"));
-    expect(quote.expiresAt.getTime()).toBe(at.getTime() + policy.sim.yellowcard.collectionTtlMinutes * 60_000);
+    expect(quote.expiresAt.getTime()).toBe(at.getTime() + policy.paystack.checkoutTtlMinutes * 60_000);
     expect(quote.source.roundId).toBe(7n);
   });
 
-  it("rejects an in-range pay-in when the converted amount rounds down to zero", async () => {
-    mockFeed([7n, 1_000_000_000_000_000_000n, timestamp, timestamp, 7n]);
+  it("rejects a pay-in outside the deposit range before reading the feed", async () => {
+    for (const amount of [policy.deposits.minKobo - 1n, policy.deposits.maxKobo + 1n]) {
+      await expect(quotePaystackPayIn(LOCAL, amount)).rejects.toMatchObject({
+        kind: "rejected",
+        code: "AMOUNT_OUT_OF_RANGE",
+      });
+    }
+    expect(readContract).not.toHaveBeenCalled();
+  });
 
-    await expect(quoteAnvilPaystackPayIn(policy.deposits.minKobo, maxAgeSeconds)).rejects.toMatchObject({
-      kind: "rejected",
-      code: "AMOUNT_OUT_OF_RANGE",
-    });
+  it("issues a positive amount even at the smallest possible answer", async () => {
+    mockFeed({ round: [7n, 1n, timestamp, timestamp, 7n] });
+    const quote = await quotePaystackPayIn(LOCAL, policy.deposits.minKobo);
+    expect(quote.usdAmount).toBe(ngnToUsd(policy.deposits.minKobo - quote.feeNgn, quote.rate, "floor"));
+    expect(quote.usdAmount > 0n).toBe(true);
   });
 
   it("floors a payout to gross kobo and records the fee separately", async () => {
-    const quote = await quoteAnvilPaystackPayout(1_000_001n, maxAgeSeconds);
+    const quote = await quotePaystackPayout(LOCAL, 1_000_001n);
 
     expect(quote.usdAmount).toBe(1_000_001n);
-    expect(quote.ngnAmount).toBe(150_000n);
+    expect(quote.ngnAmount).toBe(160_000n);
     expect(quote.feeNgn).toBe(PAYOUT_FEE_KOBO);
     expect(quote.expiresAt.getTime()).toBe(at.getTime() + policy.withdrawals.quoteTtlSeconds * 1_000);
   });
 
-  it("rejects an absent feed manifest entry", async () => {
-    vi.mocked(anvilUsdNgnFeedAddress).mockImplementation(() => { throw new Error("No feed"); });
-    await expect(readAnvilUsdNgnFx(maxAgeSeconds)).rejects.toThrow("FX_FEED_UNAVAILABLE");
+  it("rejects a network without ramp contracts", async () => {
+    vi.mocked(rampContracts).mockImplementation(() => { throw new Error("No ramp"); });
+    await expect(readRampFx(LOCAL)).rejects.toThrow("FX_FEED_UNAVAILABLE");
     expect(readContract).not.toHaveBeenCalled();
   });
 
-  it("rejects a feed with no published round", async () => {
-    readContract.mockResolvedValueOnce(8).mockRejectedValueOnce(new Error("No data present"));
-    await expect(readAnvilUsdNgnFx(maxAgeSeconds)).rejects.toThrow("FX_FEED_UNAVAILABLE");
+  it("rejects a mirror with no relayed round", async () => {
+    readContract.mockRejectedValue(new Error("No data present"));
+    await expect(readRampFx(LOCAL)).rejects.toThrow("FX_FEED_UNAVAILABLE");
   });
 
-  it("rejects unexpected decimals", async () => {
-    mockFeed(undefined, 6);
-    await expect(readAnvilUsdNgnFx(maxAgeSeconds)).rejects.toThrow("FX_UNEXPECTED_DECIMALS");
+  const wrongIdentities: { description: string; feed: Feed }[] = [
+    { description: "the inverse pair", feed: { description: "USD / NGN" } },
+    { description: "unexpected decimals", feed: { decimals: 6 } },
+    { description: "another source chain", feed: { sourceChainId: 84532n } },
+    { description: "another source feed", feed: { sourceFeed: "0x0000000000000000000000000000000000000bad" } },
+  ];
+
+  it.each(wrongIdentities)("rejects a mirror of $description", async ({ feed }) => {
+    mockFeed(feed);
+    await expect(readRampFx(LOCAL)).rejects.toThrow("FX_FEED_IDENTITY_MISMATCH");
   });
 
   const invalidRounds: { description: string; round: Round }[] = [
@@ -112,21 +159,52 @@ describe("Paystack Anvil FX", () => {
   ];
 
   it.each(invalidRounds)("rejects $description", async ({ round }) => {
-    mockFeed(round);
-    await expect(readAnvilUsdNgnFx(maxAgeSeconds)).rejects.toThrow("FX_INVALID_ROUND");
+    mockFeed({ round });
+    await expect(readRampFx(LOCAL)).rejects.toThrow("FX_INVALID_ROUND");
   });
 
-  it("rejects a stale observation but accepts one at the maximum age", async () => {
+  it("accepts an observation at the 24-hour limit and rejects an older one", async () => {
+    expect(maxAgeSeconds).toBe(86_400);
     const oldest = timestamp - BigInt(maxAgeSeconds);
-    mockFeed([7n, answer, oldest, oldest, 7n]);
-    await expect(readAnvilUsdNgnFx(maxAgeSeconds)).resolves.toMatchObject({ source: { roundId: 7n } });
+    mockFeed({ round: [7n, answer, oldest, oldest, 7n] });
+    await expect(readRampFx(LOCAL)).resolves.toMatchObject({ source: { roundId: 7n } });
 
-    mockFeed([7n, answer, oldest - 1n, oldest - 1n, 7n]);
-    await expect(readAnvilUsdNgnFx(maxAgeSeconds)).rejects.toThrow("FX_STALE_OBSERVATION");
+    mockFeed({ round: [7n, answer, oldest - 1n, oldest - 1n, 7n] });
+    await expect(readRampFx(LOCAL)).rejects.toThrow("FX_STALE_OBSERVATION");
   });
 
   it("rejects a future observation", async () => {
-    mockFeed([7n, answer, timestamp, timestamp + 1n, 7n]);
-    await expect(readAnvilUsdNgnFx(maxAgeSeconds)).rejects.toThrow("FX_FUTURE_OBSERVATION");
+    mockFeed({ round: [7n, answer, timestamp, timestamp + 1n, 7n] });
+    await expect(readRampFx(LOCAL)).rejects.toThrow("FX_FUTURE_OBSERVATION");
+  });
+});
+
+describe("Paystack quotes on Base Sepolia", () => {
+  const source = { roundId: 7n, answer, startedAt: timestamp, updatedAt: timestamp, answeredInRound: 7n };
+
+  it("cross-checks the mirrored round against Chainlink", async () => {
+    sourceRound.mockResolvedValue(source);
+    const fx = await readRampFx(SEPOLIA);
+    expect(sourceRound).toHaveBeenCalledWith(7n);
+    expect(fx.source.chainId).toBe(SEPOLIA);
+  });
+
+  it.each([
+    { field: "answer", round: { ...source, answer: answer + 1n } },
+    { field: "start", round: { ...source, startedAt: timestamp - 1n } },
+    { field: "observation", round: { ...source, updatedAt: timestamp - 1n } },
+  ])("fails closed when the source $field differs", async ({ round }) => {
+    sourceRound.mockResolvedValue(round);
+    await expect(readRampFx(SEPOLIA)).rejects.toThrow("FX_SOURCE_MISMATCH");
+  });
+
+  it("fails closed when Chainlink is unreachable", async () => {
+    sourceRound.mockRejectedValue(new Error("FX_SOURCE_UNAVAILABLE"));
+    await expect(readRampFx(SEPOLIA)).rejects.toThrow("FX_SOURCE_UNAVAILABLE");
+  });
+
+  it("lets a display-only read skip the source request", async () => {
+    await expect(readRampFx(SEPOLIA, { verifySource: false })).resolves.toMatchObject({ source: { roundId: 7n } });
+    expect(sourceRound).not.toHaveBeenCalled();
   });
 });

@@ -92,9 +92,9 @@ The original Task 6 (verify a Base Sepolia feed or build a CRE receiver) is supe
 
 **Files:** `src/backend/config/policy.ts`, `src/env.js`, `.env.example`, new `src/backend/services/ramp/paystack/chainlink-source.ts`, `src/backend/services/ramp/paystack/fx.ts`, `src/backend/services/ramp/paystack/config.ts`, `src/backend/services/onchain/manifests.ts`, `tests/unit/paystack-fx.test.ts`, new `tests/unit/chainlink-source.test.ts`.
 
-- [ ] The pinned read-only reader only calls the Base mainnet proxy, over HTTPS with redirects rejected. It verifies chain 8453, the description and the decimals, and has no signer.
-- [ ] Quotes read the mirror on the order's chain. The rate is `{ kobo: 100·10^8, microUsd: answer·10^6 }`. Freshness comes from `policy.paystack.fx.maxObservationAgeSeconds` (24 h). On Base Sepolia, quotes cross-check the source round and fail closed on mismatch.
-- [ ] Unit tests cover the NGN/USD conversion, source identity, staleness, future and incomplete rounds, and cross-check mismatch on Base Sepolia.
+- [x] The pinned read-only reader only calls the Base mainnet proxy, over HTTPS with redirects rejected. It verifies chain 8453, the description and the decimals, and has no signer.
+- [x] Quotes read the mirror on the order's chain. The rate is `{ kobo: 100·10^8, microUsd: answer·10^6 }`. Freshness comes from `policy.paystack.fx.maxObservationAgeSeconds` (24 h). On Base Sepolia, quotes cross-check the source round and fail closed on mismatch.
+- [x] Unit tests cover the NGN/USD conversion, source identity, staleness, future and incomplete rounds, and cross-check mismatch on Base Sepolia.
 
 ### Task 6c — Durable relayer calls, the relay job and deployments
 

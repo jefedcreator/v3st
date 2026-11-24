@@ -20,6 +20,9 @@ export const env = createEnv({
     SIMULATED_IDENTITY_SECRET: z.string().min(32),
     PAYSTACK_SECRET_KEY: paystackTestKeySchema.optional(),
     PAYSTACK_CASH_ENABLED: z.enum(["0", "1"]).default("0"),
+    // Read-only HTTPS endpoint for Chainlink's NGN / USD feed on Base mainnet. The
+    // ramp relays its rounds to the test network's feed mirror; it never signs there.
+    CHAINLINK_SOURCE_RPC_URL: z.string().url().startsWith("https://").optional(),
     PAYCREST_SIM_WEBHOOK_SECRET: z.string().min(16).optional(),
     // HMAC key for the PostgreSQL rate limiter; raw client addresses are never stored.
     RATE_LIMIT_SECRET: z.string().min(32),
@@ -78,6 +81,7 @@ export const env = createEnv({
     SIMULATED_IDENTITY_SECRET: process.env.SIMULATED_IDENTITY_SECRET,
     PAYSTACK_SECRET_KEY: process.env.PAYSTACK_SECRET_KEY,
     PAYSTACK_CASH_ENABLED: process.env.PAYSTACK_CASH_ENABLED,
+    CHAINLINK_SOURCE_RPC_URL: process.env.CHAINLINK_SOURCE_RPC_URL,
     PAYCREST_SIM_WEBHOOK_SECRET: process.env.PAYCREST_SIM_WEBHOOK_SECRET,
     RATE_LIMIT_SECRET: process.env.RATE_LIMIT_SECRET,
     SENTRY_DSN: process.env.SENTRY_DSN,

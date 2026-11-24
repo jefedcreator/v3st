@@ -83,6 +83,25 @@ export const policy = {
   providers: {
     circuit: { consecutiveFailures: 5, openSeconds: 300 },
   },
+  paystack: {
+    // Hosted checkout stays open as long as the simulated bank-transfer window.
+    checkoutTtlMinutes: 240,
+    fx: {
+      // Chainlink NGN / USD on Base mainnet has a 3,600 s heartbeat, but gaps of up
+      // to 11 h were observed from 2026-11-19 to 2026-11-24 (weekends included).
+      // A quote fails closed once the mirrored observation is older than this.
+      maxObservationAgeSeconds: 86_400,
+      // The vault's on-chain backstop: a locked round can settle for 7 days.
+      vaultMaxRoundAgeSeconds: 604_800,
+      relaySeconds: 300,
+    },
+    vault: {
+      // Fixture reserve the deploy scripts give the vault: 100,000 test dollars.
+      reserveSeedMicroUsd: 100_000_000_000n,
+      // Issuance alerts before the reserve runs out: 1,000 test dollars.
+      reserveAlertMicroUsd: 1_000_000_000n,
+    },
+  },
   worker: {
     concurrency: 4,
     idlePollMs: 1_000,

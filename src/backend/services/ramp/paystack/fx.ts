@@ -1,20 +1,17 @@
-import { parseAbi, type Address } from "viem";
+import type { Address } from "viem";
 
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
-import { TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
-import { ANVIL_USD_NGN_FEED_DECIMALS } from "@/backend/services/onchain/anvil-fx-fixture";
+import { CHAINLINK_NGN_USD } from "@/backend/integrations/chainlink";
+import { BASE_SEPOLIA_CHAIN_ID } from "@/backend/integrations/onchain-policy";
+import { feedMirrorAbi } from "@/backend/services/onchain/abis";
 import { publicClientOn } from "@/backend/services/onchain/chains";
-import { anvilUsdNgnFeedAddress } from "@/backend/services/onchain/manifests";
+import { rampContracts } from "@/backend/services/onchain/manifests";
 import { ngnToUsd, usdToNgn, type Rate } from "@/utils/money";
 
 import { ProviderError } from "../errors";
 import { PAYOUT_FEE_KOBO, payInFeeKobo } from "../fees";
-
-const usdNgnFeedAbi = parseAbi([
-  "function decimals() view returns (uint8)",
-  "function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
-]);
+import { chainlinkSource } from "./chainlink-source";
 
 export type PaystackFxObservation = {
   rate: Rate;
@@ -33,30 +30,56 @@ export type PaystackFxQuote = PaystackFxObservation & {
   expiresAt: Date;
 };
 
-async function readAnvilRound() {
+export type ReadRampFxOptions = {
+  maxAgeSeconds?: number;
+  // Binding quotes on Base Sepolia re-read the round from Chainlink. A display-only
+  // read may skip the extra source request.
+  verifySource?: boolean;
+};
+
+// Chainlink NGN / USD answers US dollars per naira with `decimals` places. 100 kobo
+// buy answer × 10^6 / 10^decimals micro-dollars, so the kobo : micro-dollar rate is
+// (100 × 10^decimals) : (answer × 10^6). The vault prices with the same ratio.
+export function rateFromNgnUsdAnswer(answer: bigint, decimals: number): Rate {
+  return { kobo: 100n * 10n ** BigInt(decimals), microUsd: answer * 1_000_000n };
+}
+
+async function readMirror(chainId: number) {
   try {
-    const feedAddress = anvilUsdNgnFeedAddress();
-    const client = publicClientOn(TESTNET_CHAIN_ID);
-    const [decimals, round] = await Promise.all([
-      client.readContract({ address: feedAddress, abi: usdNgnFeedAbi, functionName: "decimals" }),
-      client.readContract({ address: feedAddress, abi: usdNgnFeedAbi, functionName: "latestRoundData" }),
+    const { mirror } = rampContracts(chainId);
+    const client = publicClientOn(chainId);
+    const [decimals, description, sourceChainId, sourceFeed, round] = await Promise.all([
+      client.readContract({ address: mirror, abi: feedMirrorAbi, functionName: "decimals" }),
+      client.readContract({ address: mirror, abi: feedMirrorAbi, functionName: "description" }),
+      client.readContract({ address: mirror, abi: feedMirrorAbi, functionName: "sourceChainId" }),
+      client.readContract({ address: mirror, abi: feedMirrorAbi, functionName: "sourceFeed" }),
+      client.readContract({ address: mirror, abi: feedMirrorAbi, functionName: "latestRoundData" }),
     ]);
-    return { feedAddress, decimals, round };
+    return { mirror, decimals, description, sourceChainId, sourceFeed, round };
   } catch {
     throw new ProviderError("transient", "FX_FEED_UNAVAILABLE");
   }
 }
 
-export async function readAnvilUsdNgnFx(maxAgeSeconds: number): Promise<PaystackFxObservation> {
+// Reads the customer network's mirror of Chainlink NGN / USD. The mirror must name
+// the pinned Chainlink proxy as its source, and the observation must be complete,
+// positive, not in the future and within the configured age.
+export async function readRampFx(chainId: number, opts: ReadRampFxOptions = {}): Promise<PaystackFxObservation> {
+  const maxAgeSeconds = opts.maxAgeSeconds ?? policy.paystack.fx.maxObservationAgeSeconds;
   if (!Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds <= 0) {
     throw new RangeError("FX max age must be a positive integer in seconds");
   }
 
-  const { feedAddress, decimals, round } = await readAnvilRound();
-  const [roundId, answer, startedAt, updatedAt, answeredInRound] = round;
-  if (decimals !== ANVIL_USD_NGN_FEED_DECIMALS) {
-    throw new ProviderError("transient", "FX_UNEXPECTED_DECIMALS");
+  const feed = await readMirror(chainId);
+  if (
+    feed.description !== CHAINLINK_NGN_USD.description ||
+    feed.decimals !== CHAINLINK_NGN_USD.decimals ||
+    feed.sourceChainId !== BigInt(CHAINLINK_NGN_USD.chainId) ||
+    feed.sourceFeed.toLowerCase() !== CHAINLINK_NGN_USD.proxy.toLowerCase()
+  ) {
+    throw new ProviderError("transient", "FX_FEED_IDENTITY_MISMATCH");
   }
+  const [roundId, answer, startedAt, updatedAt, answeredInRound] = feed.round;
   if (roundId === 0n || startedAt === 0n || updatedAt < startedAt || answeredInRound < roundId || answer <= 0n) {
     throw new ProviderError("transient", "FX_INVALID_ROUND");
   }
@@ -70,17 +93,25 @@ export async function readAnvilUsdNgnFx(maxAgeSeconds: number): Promise<Paystack
     throw new ProviderError("transient", "FX_STALE_OBSERVATION");
   }
 
+  if (chainId === BASE_SEPOLIA_CHAIN_ID && opts.verifySource !== false) {
+    const source = await chainlinkSource().round(roundId);
+    if (source.roundId !== roundId || source.answer !== answer ||
+        source.startedAt !== startedAt || source.updatedAt !== updatedAt) {
+      throw new ProviderError("transient", "FX_SOURCE_MISMATCH");
+    }
+  }
+
   return {
-    rate: { kobo: answer * 100n, microUsd: 10n ** BigInt(decimals) * 1_000_000n },
-    source: { chainId: TESTNET_CHAIN_ID, feedAddress, roundId, observedAt: new Date(Number(observedAtMs)) },
+    rate: rateFromNgnUsdAnswer(answer, feed.decimals),
+    source: { chainId, feedAddress: feed.mirror, roundId, observedAt: new Date(Number(observedAtMs)) },
   };
 }
 
-export async function quoteAnvilPaystackPayIn(ngnAmount: bigint, maxAgeSeconds: number): Promise<PaystackFxQuote> {
+export async function quotePaystackPayIn(chainId: number, ngnAmount: bigint): Promise<PaystackFxQuote> {
   if (ngnAmount < policy.deposits.minKobo || ngnAmount > policy.deposits.maxKobo) {
     throw new ProviderError("rejected", "AMOUNT_OUT_OF_RANGE");
   }
-  const fx = await readAnvilUsdNgnFx(maxAgeSeconds);
+  const fx = await readRampFx(chainId);
   const feeNgn = payInFeeKobo(ngnAmount);
   const usdAmount = ngnToUsd(ngnAmount - feeNgn, fx.rate, "floor");
   if (usdAmount <= 0n) {
@@ -91,12 +122,12 @@ export async function quoteAnvilPaystackPayIn(ngnAmount: bigint, maxAgeSeconds: 
     ngnAmount,
     feeNgn,
     usdAmount,
-    expiresAt: new Date(now().getTime() + policy.sim.yellowcard.collectionTtlMinutes * 60_000),
+    expiresAt: new Date(now().getTime() + policy.paystack.checkoutTtlMinutes * 60_000),
   };
 }
 
-export async function quoteAnvilPaystackPayout(usdAmount: bigint, maxAgeSeconds: number): Promise<PaystackFxQuote> {
-  const fx = await readAnvilUsdNgnFx(maxAgeSeconds);
+export async function quotePaystackPayout(chainId: number, usdAmount: bigint): Promise<PaystackFxQuote> {
+  const fx = await readRampFx(chainId);
   const ngnAmount = usdToNgn(usdAmount, fx.rate, "floor");
   if (ngnAmount <= PAYOUT_FEE_KOBO) {
     throw new ProviderError("rejected", "AMOUNT_OUT_OF_RANGE");

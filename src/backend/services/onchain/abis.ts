@@ -16,6 +16,42 @@ export const settlementTokenAbi = parseAbi([
   "event Approval(address indexed owner, address indexed spender, uint256 value)",
 ]);
 
+// The cash ramp's AggregatorV3-compatible mirror of Chainlink NGN / USD.
+export const feedMirrorAbi = parseAbi([
+  "function decimals() view returns (uint8)",
+  "function description() view returns (string)",
+  "function sourceChainId() view returns (uint256)",
+  "function sourceFeed() view returns (address)",
+  "function relayer() view returns (address)",
+  "function latestRoundId() view returns (uint80)",
+  "function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
+  "function getRoundData(uint80 roundId) view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
+  "function relay(uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt)",
+  "event RoundRelayed(uint80 indexed roundId, int256 answer, uint256 startedAt, uint256 updatedAt)",
+]);
+
+// The cash ramp vault: issues and redeems test dollars at a mirrored round's rate.
+export const cashRampVaultAbi = parseAbi([
+  "function token() view returns (address)",
+  "function feed() view returns (address)",
+  "function operator() view returns (address)",
+  "function available() view returns (uint256)",
+  "function lockedMicroUsd() view returns (uint256)",
+  "function quoteIssue(uint256 netKobo, uint80 roundId) view returns (uint256 microUsd, int256 answer)",
+  "function quoteRedemption(uint256 grossKobo, uint80 roundId) view returns (uint256 microUsd, int256 answer)",
+  "function redemptions(bytes32 redemptionId) view returns (address account, uint256 microUsd, uint256 grossKobo, uint80 roundId, uint8 state)",
+  "function issue(bytes32 operationId, address to, uint256 netKobo, uint80 roundId) returns (uint256 microUsd)",
+  "function openRedemption(bytes32 redemptionId, bytes32 escrowOperationId, address account, uint256 microUsd, uint256 grossKobo, uint80 roundId)",
+  "function settleRedemption(bytes32 redemptionId)",
+  "function cancelRedemption(bytes32 redemptionId)",
+  "function reverseRedemption(bytes32 redemptionId)",
+  "event Issued(bytes32 indexed operationId, address indexed to, uint256 netKobo, uint80 roundId, int256 answer, uint256 microUsd)",
+  "event RedemptionOpened(bytes32 indexed redemptionId, address indexed account, uint256 microUsd, uint256 grossKobo, uint80 roundId, int256 answer)",
+  "event RedemptionPaid(bytes32 indexed redemptionId, address indexed account, uint256 microUsd)",
+  "event RedemptionCancelled(bytes32 indexed redemptionId, address indexed account, uint256 microUsd)",
+  "event RedemptionReversed(bytes32 indexed redemptionId, address indexed account, uint256 microUsd)",
+]);
+
 export const stockTokenAbi = parseAbi([
   "function name() view returns (string)",
   "function symbol() view returns (string)",

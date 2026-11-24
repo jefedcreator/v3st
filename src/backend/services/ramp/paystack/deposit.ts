@@ -4,8 +4,7 @@ import { paystackCheckoutHref } from "@/utils/paystack-checkout";
 
 import { ProviderError } from "../errors";
 import { createPaystackClient } from "./client";
-import { PAYSTACK_FX_MAX_AGE_SECONDS } from "./config";
-import { quoteAnvilPaystackPayIn, type PaystackFxQuote } from "./fx";
+import { quotePaystackPayIn, type PaystackFxQuote } from "./fx";
 
 export const PAYSTACK_CHECKOUT_UNAVAILABLE = "PAYSTACK_CHECKOUT_UNAVAILABLE";
 
@@ -45,7 +44,7 @@ function assertMatches(result: MoneyResult, reference: string): void {
 
 export function createPaystackDeposits(
   client: PaystackDepositClient,
-  quote: (amountKobo: bigint) => Promise<PaystackFxQuote>,
+  quote: (chainId: number, amountKobo: bigint) => Promise<PaystackFxQuote>,
 ) {
   return {
     quote,
@@ -108,6 +107,6 @@ export function configuredPaystackDeposits(): PaystackDeposits {
   }
   return createPaystackDeposits(
     createPaystackClient({ apiKey: env.PAYSTACK_SECRET_KEY }),
-    (amountKobo) => quoteAnvilPaystackPayIn(amountKobo, PAYSTACK_FX_MAX_AGE_SECONDS),
+    quotePaystackPayIn,
   );
 }

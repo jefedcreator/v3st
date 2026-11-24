@@ -42,14 +42,21 @@ export function manifestFor(chainId: number): NetworkManifest {
   return manifest;
 }
 
-export function anvilUsdNgnFeedAddress(): Address {
-  const manifest = manifestFor(TESTNET_CHAIN_ID);
-  if (manifest.chainId !== TESTNET_CHAIN_ID) {
-    throw new TestnetError(`Expected an Anvil FX manifest for chain ${TESTNET_CHAIN_ID}`);
+export type RampContracts = { deploymentId: string; mirror: Address; vault: Address; token: Address };
+
+// The cash ramp's NGN / USD feed mirror and vault on a managed network. Local
+// Anvil deploys them with yarn testnet:deploy; Base Sepolia adds them to its
+// existing manifest with yarn sepolia:ramp:deploy.
+export function rampContracts(chainId: number): RampContracts {
+  const manifest = manifestFor(chainId);
+  const mirror = manifest.contracts.NgnUsdFeedMirror;
+  const vault = manifest.contracts.CashRampVault;
+  const token = manifest.contracts.TestSettlementToken;
+  if (!mirror || !vault || !token) {
+    const command = chainId === TESTNET_CHAIN_ID ? "yarn testnet:deploy" : "yarn sepolia:ramp:deploy";
+    throw new TestnetError(`Chain ${chainId} has no cash ramp contracts; run ${command}`);
   }
-  const feed = manifest.contracts.MockUsdNgnFeed;
-  if (!feed) throw new TestnetError("Anvil manifest has no MockUsdNgnFeed; run yarn testnet:deploy");
-  return feed.address;
+  return { deploymentId: manifest.deploymentId, mirror: mirror.address, vault: vault.address, token: token.address };
 }
 
 // The settlement (test USDC) asset key of a network's deployment. Base Sepolia keys
