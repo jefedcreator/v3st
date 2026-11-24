@@ -6,12 +6,13 @@ import { appApi } from "@/utils/app-api";
 import { appKeys } from "@/hooks/app/query-keys";
 import { useActivityItemQuery, useDepositQuery } from "@/hooks/app/use-activity";
 import type { AppActivityDetailDto, AppDepositDto } from "@/types/app";
+import { paystackCheckoutHref } from "@/utils/paystack-checkout";
 import { cn } from "@/utils/cn";
 import { BetaLine } from "@/components/app/beta-line";
 import { PageHeader } from "@/components/app/page-header";
 import { Timeline } from "@/components/app/timeline";
 import { TransferCard } from "@/components/app/money/transfer-card";
-import { CopyButton, KeyValue, Money } from "@/primitives";
+import { Button, CopyButton, KeyValue, Money } from "@/primitives";
 import { depositIdOf, isUnpaidTransfer, progressLabel } from "./activity-groups";
 
 // One receipt. An unpaid transfer puts its bank details first, because
@@ -27,7 +28,12 @@ export function ReceiptPage({
   const { data: item } = useActivityItemQuery(initialItem);
   const depositId = initialItem.id.startsWith("dep_") ? depositIdOf(initialItem.id) : null;
   const { data: deposit } = useDepositQuery(depositId, initialDeposit);
-  const payTo = isUnpaidTransfer(item) && deposit !== undefined ? deposit.pay_to : null;
+  const awaitingPayment = isUnpaidTransfer(item);
+  const payTo = awaitingPayment ? deposit?.pay_to ?? null : null;
+  const instruction = awaitingPayment ? deposit?.collection_instruction : null;
+  const checkoutHref = instruction?.kind === "hosted_checkout"
+    ? paystackCheckoutHref(instruction.checkout_url)
+    : null;
 
   async function completeBetaDeposit() {
     await appApi.beta.completeDeposit(depositIdOf(item.id));
@@ -64,6 +70,11 @@ export function ReceiptPage({
       </div>
       {payTo !== null && (
         <TransferCard payTo={payTo} onCompleteBeta={completeBetaDeposit} />
+      )}
+      {checkoutHref !== null && (
+        <Button asChild>
+          <a href={checkoutHref} referrerPolicy="no-referrer">Continue to Paystack</a>
+        </Button>
       )}
       {item.lines.length > 0 && (
         <KeyValue items={item.lines.map((line) => ({ label: line.label, value: line.value }))} />

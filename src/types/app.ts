@@ -128,6 +128,11 @@ export type AppPayToDto = {
   expires_at: string | null;
 };
 
+export type AppHostedCheckoutDto = {
+  kind: "hosted_checkout";
+  checkout_url: string;
+};
+
 export type AppDepositDto = {
   id: string;
   reference: string;
@@ -136,9 +141,11 @@ export type AppDepositDto = {
   amount_kobo: string;
   fee_kobo: string | null;
   you_get_kobo: string | null;
-  pay_to: AppPayToDto | null;
   created_at: string;
-};
+} & (
+  | { pay_to: AppPayToDto | null; collection_instruction?: null }
+  | { pay_to: null; collection_instruction: AppHostedCheckoutDto }
+);
 
 export type AppBankDto = { code: string; name: string };
 

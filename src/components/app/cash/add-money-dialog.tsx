@@ -15,9 +15,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/primitives";
+import { paystackCheckoutHref } from "@/utils/paystack-checkout";
 import { useIdempotencyKey } from "@/hooks/app/use-idempotency-key";
 
-// Add money: one step, then the transfer details live on the receipt.
 export function AddMoneyDialog({
   open,
   onOpenChange,
@@ -50,11 +50,22 @@ export function AddMoneyDialog({
     setError(null);
     try {
       const deposit = await appApi.cash.createDeposit(kobo, key);
+      if (deposit.collection_instruction?.kind === "hosted_checkout") {
+        const href = paystackCheckoutHref(deposit.collection_instruction.checkout_url);
+        if (href === null) {
+          setError("Couldn’t open Paystack checkout. Please try again.");
+          return;
+        }
+        window.location.assign(href);
+        return;
+      }
+
       onOpenChange(false);
       router.push(`/activity/dep_${deposit.id}`);
     } catch (caught) {
       if (caught instanceof AppApiError) setError(caught.message);
       else setError("Something went wrong. Please try again.");
+    } finally {
       setPending(false);
     }
   }
@@ -65,7 +76,7 @@ export function AddMoneyDialog({
         <DialogHeader>
           <DialogTitle>Add money</DialogTitle>
           <DialogDescription>
-            You&apos;ll get bank details to send a transfer from your own account.
+            Enter the amount you want to add. You&apos;ll continue to Paystack checkout or get bank details to send a transfer from your own account.
           </DialogDescription>
         </DialogHeader>
         <div className="mt-2 flex flex-col gap-4">
@@ -88,7 +99,7 @@ export function AddMoneyDialog({
               pending
             }
           >
-            {pending ? "Getting bank details…" : "Continue"}
+            {pending ? "Getting payment details…" : "Continue"}
           </Button>
           {error !== null && (
             <p role="status" aria-live="polite" className="text-loss text-sm">
