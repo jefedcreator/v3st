@@ -15,6 +15,7 @@ import { investmentService } from "@/backend/services/investments";
 import { PermanentJobError, type JobKind } from "@/backend/services/jobs/types";
 import { notificationProjector } from "@/backend/services/notifications";
 import { pollOpenWork } from "@/backend/services/orders/poller";
+import { rampFxRelay } from "@/backend/services/ramp/paystack/relay";
 import { reconciliationService } from "@/backend/services/reconciliation";
 import { stockService } from "@/backend/services/stocks";
 import { testPoolAligner } from "@/backend/services/stocks/test-pools";
@@ -73,6 +74,9 @@ export const handlers: Partial<Record<JobKind, (job: Job) => Promise<void>>> = {
   },
   "stocks.align_test_pools": async () => {
     await testPoolAligner.run();
+  },
+  "fx.relay": async () => {
+    await rampFxRelay.run();
   },
   "payout.progress": async (job) => {
     await withdrawalService.progress(job.subjectId);

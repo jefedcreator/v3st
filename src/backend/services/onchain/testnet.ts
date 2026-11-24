@@ -297,7 +297,13 @@ function writeManifest(manifest: TestnetManifest): void {
   writeFileSync(path.join(manifestDir(), `manifest-${manifest.deploymentId}.json`), JSON.stringify(manifest, null, 2));
 }
 
-export type DeployContractSpec = { name: string; artifact: string; args: unknown[] };
+// Arguments may depend on contracts deployed earlier in the same run (for example a
+// vault that needs the token and feed addresses).
+export type DeployContractSpec = {
+  name: string;
+  artifact: string;
+  args: unknown[] | ((deployed: TestnetManifest["contracts"]) => unknown[]);
+};
 
 class TestnetService {
   async isReachable(url: string = testnetRpcUrl()): Promise<boolean> {
@@ -342,7 +348,7 @@ class TestnetService {
       const hash = await client.deployContract({
         abi: artifact.abi as never,
         bytecode: artifact.bytecode as Hex,
-        args: spec.args,
+        args: typeof spec.args === "function" ? spec.args(contracts) : spec.args,
       });
       const receipt = await publicClient.waitForTransactionReceipt({ hash });
       const address = receipt.contractAddress;

@@ -1,5 +1,7 @@
 import { db } from "@/server/db";
 import { policy } from "@/backend/config/policy";
+import { customerChainId } from "@/backend/services/app/network";
+import { fxRelayEnabled } from "@/backend/services/ramp/paystack/config";
 
 import { jobService } from "./index";
 import type { JobInput } from "./types";
@@ -107,6 +109,17 @@ export function dueSchedules(at: Date): DueSchedule[] {
       name: "stocks.reference_sync",
       slot: `bucket-${bucket}`,
       job: { kind: "stocks.reference_sync", subjectId: "global" },
+    });
+  }
+
+  // The cash ramp copies Chainlink NGN / USD rounds into the customer network's
+  // feed mirror in fixed slots while the Paystack ramp is enabled.
+  if (fxRelayEnabled(customerChainId())) {
+    const relayBucket = Math.floor(at.getTime() / 1000 / policy.paystack.fx.relaySeconds);
+    out.push({
+      name: "fx.relay",
+      slot: `bucket-${relayBucket}`,
+      job: { kind: "fx.relay", subjectId: "global" },
     });
   }
 

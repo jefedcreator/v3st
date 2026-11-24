@@ -39,8 +39,8 @@ export default async function globalSetup(): Promise<() => void> {
   const { startAnvil, waitForRpc, testnetService, relayerAccount } = await import(
     "../src/backend/services/onchain/testnet"
   );
-  const { anvilUsdNgnFeedSpec, seedAnvilUsdNgnFeed } = await import(
-    "../src/backend/services/onchain/anvil-fx-fixture"
+  const { rampFixtureSpecs, seedRampFixture } = await import(
+    "../src/backend/services/onchain/ramp-fixture"
   );
   const { generatePrivateKey } = await import("viem/accounts");
   const stateDir = mkdtempSync(path.join(tmpdir(), "v3st-testnet-"));
@@ -58,12 +58,12 @@ export default async function globalSetup(): Promise<() => void> {
       { name: "O1RouterReplica", artifact: "O1RouterReplica", args: [] },
       { name: "HydropumpLockerReplica", artifact: "HydropumpLockerReplica", args: [] },
       { name: "StockDistributionReplica", artifact: "StockDistributionReplica", args: [] },
-      anvilUsdNgnFeedSpec,
       { name: "HookFeeReplica", artifact: "HookFeeReplica", args: [] },
+      ...rampFixtureSpecs(),
     ],
     { url },
   );
-  await seedAnvilUsdNgnFeed(manifest);
+  await seedRampFixture(manifest);
   process.env.TESTNET_DEPLOYMENT_ID = manifest.deploymentId;
   process.env.TESTNET_NETWORK_ID = manifest.networkId;
   console.log(

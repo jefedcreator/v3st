@@ -21,7 +21,8 @@ export type JobKind =
   | "stocks.align_test_pools"
   | "orders.progress"
   | "orders.sweep"
-  | "notifications.project";
+  | "notifications.project"
+  | "fx.relay";
 
 export type JobInput = {
   kind: JobKind;

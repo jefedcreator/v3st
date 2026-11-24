@@ -98,11 +98,11 @@ The original Task 6 (verify a Base Sepolia feed or build a CRE receiver) is supe
 
 ### Task 6c — Durable relayer calls, the relay job and deployments
 
-**Files:** `src/backend/services/wallets/managed-transfers.ts`, new `src/backend/services/ramp/paystack/vault.ts` and `relay.ts`, `src/backend/services/jobs/types.ts`, `src/backend/services/jobs/schedule.ts`, `src/backend/workers/handlers.ts`, `src/backend/services/onchain/testnet.ts`, `src/backend/services/onchain/anvil-fx-fixture.ts` (becomes `ramp-fixture.ts`), `scripts/testnet-deploy.ts`, `scripts/testnet-fx-refresh.ts`, new `scripts/sepolia-ramp-deploy.ts`, `package.json`.
+**Files:** `src/backend/services/wallets/managed-transfers.ts`, new `src/backend/services/ramp/paystack/vault.ts` and `relay.ts`, `src/backend/services/jobs/types.ts`, `src/backend/services/jobs/schedule.ts`, `src/backend/workers/handlers.ts`, `src/backend/services/onchain/testnet.ts`, `src/backend/services/onchain/ramp-fixture.ts` (was `anvil-fx-fixture.ts`), `src/backend/services/execution/receipts.ts`, `tests/global-setup.ts`, `scripts/testnet-deploy.ts`, `scripts/testnet-fx-refresh.ts`, new `scripts/sepolia-ramp-deploy.ts`, `package.json`.
 
-- [ ] Factor a durable relayer call out of `performManagedTransfer`, with existing transfer behaviour unchanged. Vault and mirror calls are simulated before signing.
-- [ ] The scheduled `fx.relay` job copies an advancing source round. It re-broadcasts an unsent earlier relay first, so the relayer never leaves a nonce gap.
-- [ ] Anvil deploys the mirror and vault, relays a synthetic or live round and seeds the reserve durably. The Base Sepolia script adds both contracts to the existing manifest and is operator-run only.
+- [x] Factor a durable relayer call out of `performManagedTransfer`, with existing transfer behaviour unchanged. Vault and mirror calls are simulated before signing.
+- [x] The scheduled `fx.relay` job copies an advancing source round. It re-broadcasts an unsent earlier relay first, so the relayer never leaves a nonce gap.
+- [x] Anvil deploys the mirror and vault, relays a synthetic or live round and seeds the reserve durably. The Base Sepolia script adds both contracts to the existing manifest and is operator-run only.
 
 ### Task 6d — Vault-backed ramp on the customer chain
 

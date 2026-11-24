@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 
-import { anvilUsdNgnFeedSpec, seedAnvilUsdNgnFeed } from "../src/backend/services/onchain/anvil-fx-fixture";
+import { rampFixtureSpecs, seedRampFixture } from "../src/backend/services/onchain/ramp-fixture";
+import { chainlinkSource } from "../src/backend/services/ramp/paystack/chainlink-source";
 import { persistNetwork } from "../src/backend/services/onchain/networks";
 import { testnetService, testnetRpcUrl, waitForRpc } from "../src/backend/services/onchain/testnet";
 
@@ -17,9 +18,13 @@ async function main(): Promise<void> {
     { name: "HookFeeReplica", artifact: "HookFeeReplica", args: [] },
     { name: "StockTokenTSTA", artifact: "TestStockToken", args: ["Test Stock A", "TSTA", 1000000000000000000000000n] },
     { name: "StockTokenTSTB", artifact: "TestStockToken", args: ["Test Stock B", "TSTB", 1000000000000000000000000n] },
-    anvilUsdNgnFeedSpec,
+    ...rampFixtureSpecs(),
   ]);
-  await seedAnvilUsdNgnFeed(manifest);
+  // --live-fx relays Chainlink's current NGN / USD round (read-only Base mainnet
+  // call); otherwise the mirror starts from a synthetic N1,600 round.
+  const live = process.argv.includes("--live-fx") ? await chainlinkSource().latestRound() : undefined;
+  const round = await seedRampFixture(manifest, live);
+  console.log(`  mirrored ${live ? "live Chainlink" : "synthetic"} NGN / USD round ${round.roundId} (answer ${round.answer})`);
   await persistNetwork(manifest);
   const { publicClientFor, walletClientFor, relayerAccount, settlementAssetKey, stockAssetKey } = await import(
     "../src/backend/services/onchain/testnet"

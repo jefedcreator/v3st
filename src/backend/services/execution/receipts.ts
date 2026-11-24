@@ -113,19 +113,25 @@ export async function revertReasonOf(txHash: Hex, chainId: number): Promise<stri
     ]);
     return null;
   } catch (error) {
-    const data = (error as TestnetError).data;
-    const hex = typeof data === "string" ? data : ((data as { data?: string } | undefined)?.data ?? null);
-    if (hex?.startsWith("0x08c379a0")) {
-      try {
-        return decodeAbiParameters([{ type: "string" }], `0x${hex.slice(10)}`)[0];
-      } catch {
-        return null;
-      }
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    const match = /execution reverted: (.+)$/.exec(message);
-    return match ? match[1]!.trim() : null;
+    return revertReasonFromError(error);
   }
+}
+
+// The Error(string) reason carried by a reverted eth_call, or null when the error
+// carries none (for example, an unreachable node).
+export function revertReasonFromError(error: unknown): string | null {
+  const data = (error as TestnetError).data;
+  const hex = typeof data === "string" ? data : ((data as { data?: string } | undefined)?.data ?? null);
+  if (hex?.startsWith("0x08c379a0")) {
+    try {
+      return decodeAbiParameters([{ type: "string" }], `0x${hex.slice(10)}`)[0];
+    } catch {
+      return null;
+    }
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const match = /execution reverted: (.+)$/.exec(message);
+  return match ? match[1]!.trim() : null;
 }
 
 export async function isReorged(receipt: ReceiptView, chainId: number): Promise<boolean> {
