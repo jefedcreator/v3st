@@ -38,9 +38,11 @@ export function createPaystackPayout(client: Client) {
           try {
             await client.initiateTransfer(input);
           } catch (initiationError) {
-            if (!(initiationError instanceof ProviderError) || initiationError.kind !== "duplicate") {
-              throw initiationError;
-            }
+            if (!(initiationError instanceof ProviderError)) throw initiationError;
+            // A rejected request is an operational hold. It proves nothing
+            // about a previous attempt using this same reference.
+            if (initiationError.kind === "rejected") return { state: "initiation_rejected" } as const;
+            if (initiationError.kind !== "duplicate") throw initiationError;
           }
         }
         return { state: "pending" } as const;
@@ -57,6 +59,9 @@ export function createPaystackPayout(client: Client) {
         case "success":
           return { state: "success", bankReference: transfer.transfer_code } as const;
         case "failed":
+        case "abandoned":
+        case "blocked":
+        case "rejected":
           return { state: "failed" } as const;
         case "reversed":
           return { state: "reversed" } as const;

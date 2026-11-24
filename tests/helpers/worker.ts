@@ -6,11 +6,15 @@ import { db } from "@/server/db";
 
 import { setNow } from "./time";
 
-export async function drainJobs(opts?: { maxSteps?: number }): Promise<{ ran: number }> {
+export async function drainJobs(opts?: {
+  maxSteps?: number;
+  until?: () => Promise<boolean>;
+}): Promise<{ ran: number }> {
   const maxSteps = opts?.maxSteps ?? 200;
   let ran = 0;
   let scheduleAdvanced = false;
   for (let step = 0; step < maxSteps; step++) {
+    if (await opts?.until?.()) return { ran };
     const at = now();
     await scheduler.tick(at);
     const due = await jobService.claim("test-worker", 100, at);

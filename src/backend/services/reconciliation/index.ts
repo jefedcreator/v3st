@@ -3,6 +3,7 @@ import type { ReconciliationRun } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
+import { TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
 import { alertService } from "@/backend/services/alerts";
 import { controlsService } from "@/backend/services/controls";
 import { depositService } from "@/backend/services/deposits";
@@ -41,7 +42,12 @@ class ReconciliationService {
       results.push(this.makeCheck(`float:${provider.id}`, expected, observed, threshold));
     }
 
+    const localNetwork = await db.onchainNetwork.findFirst({
+      where: { chainId: TESTNET_CHAIN_ID }, select: { id: true },
+    });
     for (const chain of Object.keys(CHAINS) as Chain[]) {
+      // onchainChecks reads the local treasury at the canonical Anvil cutoff.
+      if (chain === "testnet" && localNetwork) continue;
       const expected =
         (await ledgerService.balance(acct.treasury(chain))) +
         (await ledgerService.balance(acct.treasuryOutbound(chain)));

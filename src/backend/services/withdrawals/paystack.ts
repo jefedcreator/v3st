@@ -1,7 +1,9 @@
-import { getAddress, keccak256, stringToHex } from "viem";
+import { getAddress, keccak256, stringToHex, type Hex } from "viem";
 
 import type { RampOrder } from "@/server/prisma";
 import { db, withTx } from "@/server/db";
+import { TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
+import { txExists } from "@/backend/services/execution/receipts";
 import { controlsService } from "@/backend/services/controls";
 import { PermanentJobError, RetryableError } from "@/backend/services/jobs/types";
 import { acct } from "@/backend/services/ledger/accounts";
@@ -13,6 +15,10 @@ import { movePaystackTestTokens } from "@/backend/services/treasury/settlement";
 import { walletService } from "@/backend/services/wallets";
 
 const chain = "testnet";
+
+export function paystackEscrowAddress(orderId: string) {
+  return getAddress(`0x${keccak256(stringToHex(`paystack-payout:${orderId}`)).slice(-40)}`);
+}
 
 export async function progressPaystackWithdrawal(orderId: string): Promise<void> {
   const order = await db.rampOrder.findUniqueOrThrow({ where: { id: orderId } });
@@ -30,12 +36,19 @@ export async function progressPaystackWithdrawal(orderId: string): Promise<void>
   }
 
   const key = `paystack-payout:${order.id}`;
-  const escrow = getAddress(`0x${keccak256(stringToHex(key)).slice(-40)}`);
+  const escrow = paystackEscrowAddress(order.id);
   const release = cashReleased({ key: `order:${order.id}`, userId: order.userId, chain, amount, to: "cash" });
 
   if (order.status === "created") {
+    const escrowKey = `${key}:escrow`;
+    if (await controlsService.isPaused("payouts") || await controlsService.isPaused("provider:paystack")) {
+      const movement = await db.localChainTransfer.findUnique({ where: { key: escrowKey } });
+      // A signed payload can survive a crash before broadcast. It may only
+      // continue under a pause once Anvil knows its transaction.
+      if (!movement || !(await txExists(movement.txHash as Hex, TESTNET_CHAIN_ID))) return;
+    }
     const result = await movePaystackTestTokens({
-      key: `${key}:escrow`, fromAddress: wallet, toAddress: escrow, amount,
+      key: escrowKey, fromAddress: wallet, toAddress: escrow, amount,
     });
     await withTx(async (tx) => {
       const locked = await orderService.loadForUpdate(tx, order.id);
@@ -126,16 +139,22 @@ export async function progressPaystackWithdrawal(orderId: string): Promise<void>
         patch: { paystackPayoutStage: "reversal", failureReason: "PAYOUT_REVERSED" },
         jobs: [{ kind: "payout.progress", subjectId: order.id }],
       });
+    } else if (outcome.state === "initiation_rejected") {
+      if (locked.holdReason === "needs_review") return;
+      await orderService.transition(tx, {
+        order: locked, to: "submitted", actor: "system",
+        patch: { holdReason: "needs_review" },
+      });
     } else if (outcome.state === "success") {
       await orderService.transition(tx, {
         order: locked, to: "submitted", actor: "system",
-        patch: { paystackPayoutStage: "success", bankReference: outcome.bankReference },
+        patch: { paystackPayoutStage: "success", bankReference: outcome.bankReference, holdReason: null },
         jobs: [{ kind: "payout.progress", subjectId: order.id }],
       });
     } else if (outcome.state === "failed" || outcome.state === "reversed") {
       await orderService.transition(tx, {
         order: locked, to: "submitted", actor: "system",
-        patch: { paystackPayoutStage: "release", failureReason: outcome.state === "failed" ? "PAYOUT_FAILED" : "PAYOUT_REVERSED" },
+        patch: { paystackPayoutStage: "release", holdReason: null, failureReason: outcome.state === "failed" ? "PAYOUT_FAILED" : "PAYOUT_REVERSED" },
         jobs: [{ kind: "payout.progress", subjectId: order.id }],
       });
     }

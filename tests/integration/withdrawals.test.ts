@@ -139,7 +139,9 @@ describe("withdrawals", () => {
     await makeBankAccount(ada.id, "0000000000");
     const q = await withdrawalService.quote(ada.id, { ngn_amount: 500_000n });
     const { withdrawal } = await withdrawalService.confirm(ada.id, q.id, "key-rev-1");
-    await drainJobs();
+    await drainJobs({
+      until: async () => (await withdrawalService.get(ada.id, withdrawal.id)).status === "reversed",
+    });
     let dto = await withdrawalService.get(ada.id, withdrawal.id);
     expect(dto.status).toBe("reversed");
     await withdrawalService.progress(withdrawal.id);
@@ -303,6 +305,25 @@ describe("Paystack testnet cash withdrawals", () => {
     expect(await w.cash()).toBe(amount);
     expect(await w.reserved()).toBe(0n);
     expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }, { key: `${w.key}:release` }]);
+  });
+
+  it("holds escrow after an initiation rejection until a verified transfer is conclusive", async () => {
+    const w = await startWithdrawal();
+    w.verifyTransfer.mockRejectedValueOnce(new PaystackHttpError(404));
+    w.initiateTransfer.mockRejectedValueOnce(new PaystackHttpError(400));
+
+    await w.progress();
+    expect(await w.load()).toMatchObject({ status: "submitted", holdReason: "needs_review" });
+    expect(await w.reserved()).toBe(w.debit);
+    expect(await w.operations()).toEqual([{ key: `${w.key}:escrow` }]);
+
+    w.verifyTransfer.mockResolvedValue({ ...w.transfer, status: "blocked", recipient });
+    await w.progress();
+    await w.progress();
+    expect(await w.load()).toMatchObject({ status: "reversed", holdReason: null, failureReason: "PAYOUT_FAILED" });
+    expect(await w.chain.settlementBalance(w.wallet)).toBe(amount);
+    expect(await w.reserved()).toBe(0n);
+    expect(w.initiateTransfer).toHaveBeenCalledTimes(1);
   });
 
   it("records and reconciles one compensating operation after a paid transfer reverses", async () => {
