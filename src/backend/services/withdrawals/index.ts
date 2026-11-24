@@ -81,6 +81,9 @@ class WithdrawalService {
         ? "testnet" : policy.defaultChain);
     const usePaystack = opts?.paystackCash === true && !body.stock_id &&
       chain === "testnet" && paystackCashEnabled();
+    if (!usePaystack && bank.provider === "paystack") {
+      throw new ForbiddenException("A supported bank account is required", "BANK_ACCOUNT_REQUIRED");
+    }
     if (usePaystack && !isPaystackTestBank(bank.bankCode, bank.accountNumber)) {
       throw new ForbiddenException("A supported test bank account is required", "BANK_ACCOUNT_REQUIRED");
     }

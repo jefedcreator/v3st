@@ -95,7 +95,10 @@ describe("Paystack sandbox bank account", () => {
   const fixture = { bank_code: "057", account_number: "1000000001" };
   const bank = { bank_code: "057", bank_name: "Zenith Bank (Paystack test only)" };
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
 
   it("only lists the test bank while enabled, including on a warm bank cache", async () => {
     const enabled = vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(false);
@@ -130,6 +133,16 @@ describe("Paystack sandbox bank account", () => {
     });
     expect(await db.bankAccount.findUnique({ where: { id: previous.id } })).toMatchObject({
       status: "replaced",
+    });
+  });
+
+  it("keeps the Paystack test bank out of Base Sepolia setup", async () => {
+    vi.stubEnv("APP_CUSTOMER_CHAIN", "basesepolia");
+    vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
+    const user = await makeVerifiedUser("ada_tier2");
+    expect(await bankAccountService.listBanks()).not.toContainEqual(bank);
+    await expect(bankAccountService.add(user.id, fixture)).rejects.toMatchObject({
+      code: "ACCOUNT_NOT_FOUND",
     });
   });
 

@@ -1,6 +1,7 @@
 import type { BankAccount } from "@/server/prisma";
 import { db, lockRows, withTx } from "@/server/db";
 import { now } from "@/backend/clock";
+import { customerChain } from "@/backend/services/app/network";
 import { nameMatches } from "@/backend/services/compliance/name-match";
 import { BETA_PERSONAS } from "@/backend/services/kyc/personas";
 import { ProviderError } from "@/backend/services/ramp/errors";
@@ -41,7 +42,7 @@ function toDto(row: BankAccount): BankAccountDto {
 class BankAccountService {
   async listBanks(): Promise<BankDto[]> {
     const banks = await this.listProviderBanks();
-    if (!paystackCashEnabled()) return banks;
+    if (customerChain() !== "testnet" || !paystackCashEnabled()) return banks;
     return [
       ...banks.filter((bank) => bank.bank_code !== PAYSTACK_TEST_BANK.bank_code),
       PAYSTACK_TEST_BANK,
@@ -67,7 +68,8 @@ class BankAccountService {
   ): Promise<BankAccountDto> {
     const { bank_code, account_number } = input;
     const isTestAccount = isPaystackTestBank(bank_code, account_number);
-    const usePaystack = bank_code === PAYSTACK_TEST_BANK.bank_code && paystackCashEnabled();
+    const usePaystack = bank_code === PAYSTACK_TEST_BANK.bank_code &&
+      customerChain() === "testnet" && paystackCashEnabled();
     if (isTestAccount || usePaystack) {
       const resolvedName = BETA_PERSONAS.find((persona) => persona.id === "ada_tier2")?.name;
       if (!usePaystack || !isTestAccount || !resolvedName) {
