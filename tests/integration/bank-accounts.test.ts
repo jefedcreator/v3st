@@ -1,12 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bankAccountService } from "@/backend/services/bank-accounts";
 import { ProviderError } from "@/backend/services/ramp/errors";
 import { register, rampRegistry, reset } from "@/backend/services/ramp";
+import * as paystackConfig from "@/backend/services/ramp/paystack/config";
 import { db } from "@/server/db";
 
 import { useTestDatabase } from "../helpers/db";
-import { makeVerifiedUser } from "../helpers/factories";
+import { makeUser, makeVerifiedUser } from "../helpers/factories";
 
 useTestDatabase();
 
@@ -87,5 +88,80 @@ describe("bank accounts", () => {
     expect(banks.length).toBeGreaterThan(0);
     expect(banks[0]).toHaveProperty("bank_code");
     expect(banks[0]).toHaveProperty("bank_name");
+  });
+});
+
+describe("Paystack sandbox bank account", () => {
+  const fixture = { bank_code: "057", account_number: "1000000001" };
+  const bank = { bank_code: "057", bank_name: "Zenith Bank (Paystack test only)" };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("only lists the test bank while enabled, including on a warm bank cache", async () => {
+    const enabled = vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(false);
+    const legacyBanks = await bankAccountService.listBanks();
+    expect(legacyBanks).not.toContainEqual(bank);
+    enabled.mockReturnValue(true);
+    expect(await bankAccountService.listBanks()).toEqual([...legacyBanks, bank]);
+    enabled.mockReturnValue(false);
+    expect(await bankAccountService.listBanks()).toEqual(legacyBanks);
+  });
+
+  it("resolves the exact fixture locally and replaces the active account", async () => {
+    vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
+    const user = await makeVerifiedUser("ada_tier2");
+    const previous = await bankAccountService.add(user.id, {
+      bank_code: "sim-bank-a",
+      account_number: "0123456789",
+    });
+    const getProvider = vi.spyOn(rampRegistry, "get");
+    const result = await bankAccountService.add(user.id, fixture);
+    expect(getProvider).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ...bank,
+      account_number_masked: "******0001",
+      resolved_name: "ADAEZE OBI",
+    });
+    expect(await bankAccountService.getActiveRow(user.id)).toMatchObject({
+      accountNumber: fixture.account_number,
+      provider: "paystack",
+      providerMode: "sandbox",
+      nameMatch: true,
+    });
+    expect(await db.bankAccount.findUnique({ where: { id: previous.id } })).toMatchObject({
+      status: "replaced",
+    });
+  });
+
+  it("rejects the disabled fixture and wrong account numbers without provider resolution", async () => {
+    const enabled = vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(false);
+    const getProvider = vi.spyOn(rampRegistry, "get");
+    const user = await makeVerifiedUser("ada_tier2");
+    await expect(bankAccountService.add(user.id, fixture)).rejects.toMatchObject({
+      code: "ACCOUNT_NOT_FOUND",
+    });
+    enabled.mockReturnValue(true);
+    await expect(
+      bankAccountService.add(user.id, { ...fixture, account_number: "0123456789" }),
+    ).rejects.toMatchObject({ code: "ACCOUNT_NOT_FOUND" });
+    expect(getProvider).not.toHaveBeenCalled();
+    expect(await bankAccountService.getActiveRow(user.id)).toBeNull();
+  });
+
+  it("preserves KYC and name-match checks for the fixture", async () => {
+    vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
+    const unverified = await makeUser();
+    await expect(bankAccountService.add(unverified.id, fixture)).rejects.toMatchObject({
+      code: "KYC_REQUIRED",
+    });
+    const otherPersona = await makeVerifiedUser("tunde_tier1");
+    await expect(bankAccountService.add(otherPersona.id, fixture)).rejects.toMatchObject({
+      code: "NAME_MISMATCH",
+    });
+    expect(await bankAccountService.getActiveRow(otherPersona.id)).toBeNull();
+    expect(await db.bankAccount.findFirst({ where: { userId: otherPersona.id } })).toMatchObject({
+      status: "rejected",
+      nameMatch: false,
+    });
   });
 });

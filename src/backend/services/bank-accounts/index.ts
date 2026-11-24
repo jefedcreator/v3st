@@ -2,8 +2,11 @@ import type { BankAccount } from "@/server/prisma";
 import { db, lockRows, withTx } from "@/server/db";
 import { now } from "@/backend/clock";
 import { nameMatches } from "@/backend/services/compliance/name-match";
+import { BETA_PERSONAS } from "@/backend/services/kyc/personas";
 import { ProviderError } from "@/backend/services/ramp/errors";
 import { rampRegistry } from "@/backend/services/ramp";
+import { paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
+import { isPaystackTestBank } from "@/backend/services/ramp/paystack/payout";
 import type { BankAccountDto, BankDto } from "@/types/dto";
 import {
   ForbiddenException,
@@ -14,6 +17,11 @@ import {
 
 const BANK_CACHE_MS = 10 * 60 * 1_000;
 let bankCache: { at: number; banks: BankDto[] } | null = null;
+
+const PAYSTACK_TEST_BANK: BankDto = {
+  bank_code: "057",
+  bank_name: "Zenith Bank (Paystack test only)",
+};
 
 export function maskAccountNumber(accountNumber: string): string {
   return `******${accountNumber.slice(-4)}`;
@@ -32,6 +40,15 @@ function toDto(row: BankAccount): BankAccountDto {
 
 class BankAccountService {
   async listBanks(): Promise<BankDto[]> {
+    const banks = await this.listProviderBanks();
+    if (!paystackCashEnabled()) return banks;
+    return [
+      ...banks.filter((bank) => bank.bank_code !== PAYSTACK_TEST_BANK.bank_code),
+      PAYSTACK_TEST_BANK,
+    ];
+  }
+
+  private async listProviderBanks(): Promise<BankDto[]> {
     const at = now().getTime();
     if (bankCache && at - bankCache.at < BANK_CACHE_MS) {
       return bankCache.banks;
@@ -48,6 +65,21 @@ class BankAccountService {
     userId: string,
     input: { bank_code: string; account_number: string },
   ): Promise<BankAccountDto> {
+    const { bank_code, account_number } = input;
+    const isTestAccount = isPaystackTestBank(bank_code, account_number);
+    const usePaystack = bank_code === PAYSTACK_TEST_BANK.bank_code && paystackCashEnabled();
+    if (isTestAccount || usePaystack) {
+      const resolvedName = BETA_PERSONAS.find((persona) => persona.id === "ada_tier2")?.name;
+      if (!usePaystack || !isTestAccount || !resolvedName) {
+        throw new NotFoundException("Bank account not found", "ACCOUNT_NOT_FOUND");
+      }
+      return this.save(userId, input, {
+        bankName: PAYSTACK_TEST_BANK.bank_name,
+        resolvedName,
+        provider: "paystack",
+        providerMode: "sandbox",
+      });
+    }
     const provider = rampRegistry.get("yellowcard");
     let resolvedName: string;
     try {
@@ -61,30 +93,43 @@ class BankAccountService {
         "RAIL_UNAVAILABLE",
       );
     }
-    const banks = await this.listBanks();
+    const banks = await this.listProviderBanks();
     const bank = banks.find((b) => b.bank_code === input.bank_code);
     if (!bank) {
       throw new UnprocessableEntityException("Unknown bank code", "VALIDATION_FAILED");
     }
+    return this.save(userId, input, {
+      bankName: bank.bank_name,
+      resolvedName,
+      provider: provider.id,
+      providerMode: provider.mode,
+    });
+  }
+
+  private async save(
+    userId: string,
+    input: { bank_code: string; account_number: string },
+    resolution: Pick<BankAccount, "bankName" | "resolvedName" | "provider" | "providerMode">,
+  ): Promise<BankAccountDto> {
+    const account = {
+      ...resolution,
+      userId,
+      bankCode: input.bank_code,
+      accountNumber: input.account_number,
+    };
     const result = await withTx(async (tx) => {
       await lockRows(tx, "users", [userId]);
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
       if (!user.verifiedName) {
         throw new ForbiddenException("KYC verification required", "KYC_REQUIRED");
       }
-      const match = nameMatches(user.verifiedName, resolvedName);
+      const match = nameMatches(user.verifiedName, resolution.resolvedName);
       if (!match) {
         const row = await tx.bankAccount.create({
           data: {
-            userId,
-            bankCode: input.bank_code,
-            bankName: bank.bank_name,
-            accountNumber: input.account_number,
-            resolvedName,
+            ...account,
             nameMatch: false,
             status: "rejected",
-            provider: provider.id,
-            providerMode: provider.mode,
           },
         });
         return { row, match };
@@ -95,15 +140,9 @@ class BankAccountService {
       });
       const row = await tx.bankAccount.create({
         data: {
-          userId,
-          bankCode: input.bank_code,
-          bankName: bank.bank_name,
-          accountNumber: input.account_number,
-          resolvedName,
+          ...account,
           nameMatch: true,
           status: "active",
-          provider: provider.id,
-          providerMode: provider.mode,
         },
       });
       return { row, match };

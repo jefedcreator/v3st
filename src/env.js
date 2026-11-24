@@ -19,6 +19,7 @@ export const env = createEnv({
     YELLOWCARD_API_SECRET: z.string().optional(),
     SIMULATED_IDENTITY_SECRET: z.string().min(32),
     PAYSTACK_SECRET_KEY: paystackTestKeySchema.optional(),
+    PAYSTACK_CASH_ENABLED: z.enum(["0", "1"]).default("0"),
     PAYCREST_SIM_WEBHOOK_SECRET: z.string().min(16).optional(),
     // HMAC key for the PostgreSQL rate limiter; raw client addresses are never stored.
     RATE_LIMIT_SECRET: z.string().min(32),
@@ -76,6 +77,7 @@ export const env = createEnv({
     YELLOWCARD_API_SECRET: process.env.YELLOWCARD_API_SECRET,
     SIMULATED_IDENTITY_SECRET: process.env.SIMULATED_IDENTITY_SECRET,
     PAYSTACK_SECRET_KEY: process.env.PAYSTACK_SECRET_KEY,
+    PAYSTACK_CASH_ENABLED: process.env.PAYSTACK_CASH_ENABLED,
     PAYCREST_SIM_WEBHOOK_SECRET: process.env.PAYCREST_SIM_WEBHOOK_SECRET,
     RATE_LIMIT_SECRET: process.env.RATE_LIMIT_SECRET,
     SENTRY_DSN: process.env.SENTRY_DSN,

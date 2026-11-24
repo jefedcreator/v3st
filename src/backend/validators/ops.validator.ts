@@ -8,6 +8,7 @@ export const controlSchema = z
       "trading",
       "provider:yellowcard",
       "provider:paycrest",
+      "provider:paystack",
     ]),
     paused: z.boolean(),
     reason: z.string().min(1),

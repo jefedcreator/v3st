@@ -8,7 +8,8 @@ export type ControlScope =
   | "payouts"
   | "trading"
   | "provider:yellowcard"
-  | "provider:paycrest";
+  | "provider:paycrest"
+  | "provider:paystack";
 
 export type SetControlInput = {
   scope: ControlScope;
