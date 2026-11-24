@@ -76,11 +76,46 @@ The local verification used Node 24.15.0, Yarn 1.22.22, disposable PostgreSQL da
 
 The final `yarn test` run passed all 748 tests across 144 files. Typecheck passed. Lint passed with eight warnings using a 4 GiB Node heap. Earlier runs exposed three fixture issues. Tests now keep provider settings from the local `.env` out of their workers, mine between batches of confirmation retries, and use the seeded round's timestamp for the FX integration check.
 
-### Task 6 — Enable a verified Chainlink source on Base Sepolia
+### Task 6 — Superseded: on-chain Chainlink peg
 
-**Files:** `src/backend/services/ramp/paystack/fx.ts`, `src/backend/services/onchain/manifests.ts`, `scripts/sepolia-deploy.ts`, `docs/runbooks/paystack-test-ramp.md`. A CRE receiver and workflow are needed only if the published-feed path is unavailable.
+The original Task 6 (verify a Base Sepolia feed or build a CRE receiver) is superseded by [the on-chain peg design](../specs/2026-11-24-paystack-onchain-peg-design.md), chosen by the operator on 2026-11-24. Chainlink lists no NGN feed on Base Sepolia. Base mainnet carries `NGN / USD` (dollars per naira), which is the inverse of the Anvil mock. Tasks 6a–6e replace it. As before, run no test, lint, typecheck or build command until Task 6e.
 
-- [ ] Verify the official registry for a supported Base Sepolia USD/NGN feed and confirm proxy address, description, decimals and update cadence on chain. If there is no suitable feed, obtain approval for the FX API source and verify CRE write support for Base Sepolia before choosing the receiver and workflow interfaces.
-- [ ] For the CRE path, test report authentication against the configured workflow and forwarder, monotonic observation time, replay rejection and stale/equivocal reports. Pin the source identity and emit the accepted rate and observation timestamp. Expose the same quote-reader interface as Anvil.
-- [ ] Verify configured chain ID, feed description and feed code at startup. Keep mock observations confined to Anvil. Add a regression case that blocks Base Sepolia quoting with an absent or wrong feed.
-- [ ] Verify both sandbox flows against the confirmed source in the authorized test environment, record the feed identity and test receipts in the runbook, then commit. Milestone 1 can ship independently within the local beta scope.
+### Task 6a — Mirror and vault contracts
+
+**Files:** new `contracts/testnet/NgnUsdFeedMirror.sol`, `contracts/testnet/CashRampVault.sol`, `contracts/test/NgnUsdFeedMirror.t.sol`, `contracts/test/CashRampVault.t.sol`; remove `contracts/testnet/MockUsdNgnFeed.sol` and its test.
+
+- [ ] The mirror is AggregatorV3-compatible: `NGN / USD`, 8 decimals and a pinned source identity. It is relayer-only, with advancing rounds, non-decreasing time, a positive answer, complete rounds and no future timestamps.
+- [ ] The vault issues from its unlocked reserve at the round's floor rate. It opens a redemption only against the token's recorded escrow rail operation and the round's exact ceiling rate, and it settles, cancels or reverses each redemption once. It rejects rounds older than `maxRoundAge` and accepts calls from the operator only.
+- [ ] Forge tests cover every rule above, plus replay with a changed payload, a double claim of one escrow, a low reserve and locked funds that issuance cannot spend.
+
+### Task 6b — Chainlink source and NGN/USD quotes on any managed chain
+
+**Files:** `src/backend/config/policy.ts`, `src/env.js`, `.env.example`, new `src/backend/services/ramp/paystack/chainlink-source.ts`, `src/backend/services/ramp/paystack/fx.ts`, `src/backend/services/ramp/paystack/config.ts`, `src/backend/services/onchain/manifests.ts`, `tests/unit/paystack-fx.test.ts`, new `tests/unit/chainlink-source.test.ts`.
+
+- [ ] The pinned read-only reader only calls the Base mainnet proxy, over HTTPS with redirects rejected. It verifies chain 8453, the description and the decimals, and has no signer.
+- [ ] Quotes read the mirror on the order's chain. The rate is `{ kobo: 100·10^8, microUsd: answer·10^6 }`. Freshness comes from `policy.paystack.fx.maxObservationAgeSeconds` (24 h). On Base Sepolia, quotes cross-check the source round and fail closed on mismatch.
+- [ ] Unit tests cover the NGN/USD conversion, source identity, staleness, future and incomplete rounds, and cross-check mismatch on Base Sepolia.
+
+### Task 6c — Durable relayer calls, the relay job and deployments
+
+**Files:** `src/backend/services/wallets/managed-transfers.ts`, new `src/backend/services/ramp/paystack/vault.ts` and `relay.ts`, `src/backend/services/jobs/types.ts`, `src/backend/services/jobs/schedule.ts`, `src/backend/workers/handlers.ts`, `src/backend/services/onchain/testnet.ts`, `src/backend/services/onchain/anvil-fx-fixture.ts` (becomes `ramp-fixture.ts`), `scripts/testnet-deploy.ts`, `scripts/testnet-fx-refresh.ts`, new `scripts/sepolia-ramp-deploy.ts`, `package.json`.
+
+- [ ] Factor a durable relayer call out of `performManagedTransfer`, with existing transfer behaviour unchanged. Vault and mirror calls are simulated before signing.
+- [ ] The scheduled `fx.relay` job copies an advancing source round. It re-broadcasts an unsent earlier relay first, so the relayer never leaves a nonce gap.
+- [ ] Anvil deploys the mirror and vault, relays a synthetic or live round and seeds the reserve durably. The Base Sepolia script adds both contracts to the existing manifest and is operator-run only.
+
+### Task 6d — Vault-backed ramp on the customer chain
+
+**Files:** `src/backend/services/deposits/index.ts`, `src/backend/services/withdrawals/index.ts`, `src/backend/services/withdrawals/paystack.ts`, `src/backend/services/treasury/settlement.ts`, `src/backend/services/ledger/postings.ts`, `src/backend/services/app/cash.ts`, `src/backend/services/bank-accounts/index.ts`, `src/backend/services/reconciliation/onchain.ts`, `src/backend/services/reconciliation/index.ts`, and the integration tests for deposits, withdrawals, on-chain reconciliation, bank accounts and Paystack FX.
+
+- [ ] Paystack orders run on the order's managed chain (31337 or 84532), with recipients and payout wallets taken from that chain's execution account.
+- [ ] Deposits settle through `vault.issue`, and the ledger is credited only after the bound receipt. Payouts escrow to the vault, open a redemption, then settle, cancel or reverse it. The beta treasury and per-order escrow addresses are no longer used.
+- [ ] Reconciliation covers Paystack escrow in the vault on any managed chain. The generic treasury check for the local chain is restored.
+- [ ] Integration tests use the synthetic ₦1,600 round and cover issuance through the vault, redemption settlement, cancellation, reversal and a rejected redemption held for review.
+
+### Task 6e — Runbook and final verification
+
+**Files:** `docs/runbooks/paystack-test-ramp.md`, `docs/api/customer-app.md` (only if the contract changes), this plan.
+
+- [ ] Document the mirror, vault, relay, deploy commands, the verification steps for Base Sepolia and the trust model.
+- [ ] Run `yarn test:contracts`, `yarn test`, `yarn typecheck` and `yarn lint` once. Record which checks ran against synthetic responses and which against live Chainlink reads.
