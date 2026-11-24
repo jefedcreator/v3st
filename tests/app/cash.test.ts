@@ -24,7 +24,7 @@ import { useTestDatabase } from "../helpers/db";
 import { seedTreasury } from "../helpers/factories";
 import { ensureTestnetNetwork, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
-import { drainJobs } from "../helpers/worker";
+import { drainChainJobs } from "../helpers/worker";
 
 useTestDatabase();
 
@@ -61,8 +61,7 @@ async function addMoneyAndComplete(cookie: string, amountKobo: string, key: stri
   expect(complete.status).toBe(200);
   const handle = await testnet();
   for (let i = 0; i < 8; i += 1) {
-    await drainJobs();
-    await handle.mine(3);
+    await drainChainJobs(handle);
   }
   return id;
 }

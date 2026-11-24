@@ -24,7 +24,7 @@ import { oneTimeAuth, standingAuth } from "../helpers/authorizations";
 import { useTestDatabase } from "../helpers/db";
 import { fundCash, makeBankAccount, makeUserWithWallets, seedTreasury } from "../helpers/factories";
 import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
-import { drainJobs } from "../helpers/worker";
+import { drainChainJobs } from "../helpers/worker";
 
 useTestDatabase();
 
@@ -360,8 +360,7 @@ describe("consent-bound investments on the local testnet", () => {
       senderName: "ADAEZE OBI",
     });
     for (let i = 0; i < 8; i += 1) {
-      await drainJobs();
-      await handle.mine(3);
+      await drainChainJobs(handle);
     }
     const transfer = await db.chainTransfer.findFirstOrThrow({ where: { key: `fund:${deposit.id}` } });
     const funded = fromDbRaw(transfer.amount);
@@ -372,8 +371,7 @@ describe("consent-bound investments on the local testnet", () => {
       ),
     );
     for (let i = 0; i < 4; i += 1) {
-      await drainJobs();
-      await handle.mine(3);
+      await drainChainJobs(handle);
     }
     // Exactly one funding transfer and one settlement credit: the entitlement is
     // the settled amount once, never doubled by the replayed webhook/receipt.

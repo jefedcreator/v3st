@@ -302,7 +302,7 @@ describe("customer Earn products and earnings", () => {
       { preview_id: previewDto.preview_id, pin: "1357", accepted_risk_version: CURRENT_RISK_VERSION },
       "earn-join-1",
     );
-    expect(joinRes.status).toBe(201);
+    expect(joinRes.status, JSON.stringify(joinRes.json)).toBe(201);
     const dto = dataOf<AppEarnPositionDto>(joinRes.json);
     expect(["processing", "active"]).toContain(dto.status);
 

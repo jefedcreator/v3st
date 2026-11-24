@@ -19,7 +19,7 @@ import { useTestDatabase } from "../helpers/db";
 import { makeBankAccount, makeVerifiedUser, seedTreasury } from "../helpers/factories";
 import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
-import { drainJobs } from "../helpers/worker";
+import { drainChainJobs } from "../helpers/worker";
 
 useTestDatabase();
 
@@ -115,8 +115,7 @@ async function reinvestConsent(userId: string, stockId: string) {
 async function settle(handle: Awaited<ReturnType<typeof testnet>>, stockId: string) {
   for (let i = 0; i < 6; i += 1) {
     await touchReference(stockId);
-    await drainJobs();
-    await handle.mine(3);
+    await drainChainJobs(handle);
   }
   await touchReference(stockId);
 }

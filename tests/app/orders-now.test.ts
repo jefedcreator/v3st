@@ -24,7 +24,7 @@ import { callRoute } from "../helpers/http";
 import { seedTreasury } from "../helpers/factories";
 import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
-import { drainJobs } from "../helpers/worker";
+import { drainChainJobs } from "../helpers/worker";
 
 useTestDatabase();
 
@@ -76,8 +76,7 @@ async function addMoneyAndComplete(cookie: string, amountKobo: string, key: stri
   expect(complete.status).toBe(200);
   const handle = await testnet();
   for (let i = 0; i < 8; i += 1) {
-    await drainJobs();
-    await handle.mine(3);
+    await drainChainJobs(handle);
   }
   return id;
 }
@@ -104,8 +103,7 @@ function placeWith(cookie: string, previewId: string, key: string, pin: string) 
 
 async function driveToFinal(handle: Awaited<ReturnType<typeof testnet>>, orderId: string, cookie: string) {
   for (let i = 0; i < 12; i += 1) {
-    await drainJobs();
-    await handle.mine(3);
+    await drainChainJobs(handle);
     const res = await callAppRoute(orderGET, {
       method: "GET",
       url: `${ORIGIN}/api/v1/app/orders/${orderId}`,
@@ -333,8 +331,7 @@ describe("customer orders: preview and immediate buy or sell", () => {
     expect(scen.status).toBe(200);
     try {
       for (let i = 0; i < 12; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
       }
     } finally {
       await handle.setO1PartialFillBps(10_000n);
@@ -371,8 +368,7 @@ describe("customer orders: preview and immediate buy or sell", () => {
       body: { operation_id: investment.operationId, scenario: "sponsor_shortage" },
     });
     expect(scen.status).toBe(200);
-    await drainJobs();
-    await handle.mine(3);
+    await drainChainJobs(handle);
     let res = await callAppRoute(orderGET, {
       method: "GET",
       url: `${ORIGIN}/api/v1/app/orders/${order.id}`,

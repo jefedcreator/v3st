@@ -39,7 +39,7 @@ import { useTestDatabase } from "../helpers/db";
 import { seedFloat, seedTreasury } from "../helpers/factories";
 import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
-import { drainJobs } from "../helpers/worker";
+import { drainChainJobs } from "../helpers/worker";
 
 useTestDatabase();
 
@@ -169,8 +169,7 @@ describe("customer journey on the local test chain", () => {
       });
       expect(completeRes.status).toBe(200);
       for (let i = 0; i < 8; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
       }
 
       // 3. Buy ₦20,000 now, then sell ₦5,000 now; both complete.
@@ -195,8 +194,7 @@ describe("customer journey on the local test chain", () => {
         const order = dataOf<AppOrderDto>(placed.json);
         for (let i = 0; i < 12; i += 1) {
           await touchReference(stock.id);
-          await drainJobs();
-          await handle.mine(3);
+          await drainChainJobs(handle);
           const res = await callAppRoute(orderGET, {
             method: "GET",
             url: `${ORIGIN}/api/v1/app/orders/${order.id}`,
@@ -225,8 +223,7 @@ describe("customer journey on the local test chain", () => {
       await touchReference(stock.id);
       for (let i = 0; i < 12; i += 1) {
         await touchReference(stock.id);
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
         const res = await callAppRoute(orderGET, {
           method: "GET",
           url: `${ORIGIN}/api/v1/app/orders/${waiting.id}`,
@@ -287,8 +284,7 @@ describe("customer journey on the local test chain", () => {
       setNow(nextLagosSlot(4, 22).toISOString());
       for (let i = 0; i < 8; i += 1) {
         await touchReference(stock.id);
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
       }
 
       // 7. Choose payout for earnings.
@@ -305,8 +301,7 @@ describe("customer journey on the local test chain", () => {
       setNow(nextLagosSlot(5, 8).toISOString());
       for (let i = 0; i < 8; i += 1) {
         await touchReference(stock.id);
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
       }
       const earningsRes = await callAppRoute(earningsGET, {
         method: "GET",
@@ -340,8 +335,7 @@ describe("customer journey on the local test chain", () => {
       expect(wd.status).toBe(201);
       const wdId = dataOf<AppWithdrawalDto>(wd.json).id;
       for (let i = 0; i < 12; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
         const res = await callAppRoute(withdrawalGET, {
           method: "GET",
           url: `${ORIGIN}/api/v1/app/withdrawals/${wdId}`,
@@ -360,8 +354,7 @@ describe("customer journey on the local test chain", () => {
 
       // 10. Activity and notifications reflect the whole journey.
       for (let i = 0; i < 4; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
       }
       const activityRes = await callAppRoute(activityGET, {
         method: "GET",

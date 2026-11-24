@@ -56,7 +56,7 @@ import {
 } from "../helpers/journey";
 import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
-import { drainJobs } from "../helpers/worker";
+import { drainChainJobs, drainJobs } from "../helpers/worker";
 
 useTestDatabase();
 
@@ -363,8 +363,7 @@ describe("onchain beta HTTP journey", () => {
         return (res.json as { data: InvestmentDto }).data;
       };
       for (let i = 0; i < 15; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
         await touchReference();
         const current = await getInvestment();
         if (["filled", "partial", "failed"].includes(current.status)) break;
@@ -477,8 +476,7 @@ describe("onchain beta HTTP journey", () => {
         return (res.json as { data: StrategyOperationDto }).data;
       };
       for (let i = 0; i < 20; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
         await touchReference();
         const current = await getStrategyOp();
         if (["finalized", "reverted", "failed"].includes(current.status)) break;
@@ -529,8 +527,7 @@ describe("onchain beta HTTP journey", () => {
       expect(claimRes.status).toBe(202);
       const claimOpId = (claimRes.json as { data: { operation_id: string } }).data.operation_id;
       for (let i = 0; i < 20; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
         await touchReference();
         const op = await db.onchainOperation.findUniqueOrThrow({ where: { id: claimOpId } });
         if (["finalized", "reverted", "failed"].includes(op.status)) break;
@@ -578,8 +575,7 @@ describe("onchain beta HTTP journey", () => {
       expect(convertRes.status).toBe(202);
       const convertOpId = (convertRes.json as { data: { operation_id: string } }).data.operation_id;
       for (let i = 0; i < 20; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
         await touchReference();
         const op = await db.onchainOperation.findUniqueOrThrow({ where: { id: convertOpId } });
         if (["finalized", "reverted", "failed"].includes(op.status)) break;
@@ -618,8 +614,7 @@ describe("onchain beta HTTP journey", () => {
       });
       setNow(payoutAt.toISOString()); // Friday 08:00 Lagos: payout batch
       for (let i = 0; i < 6; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
         await touchReference();
       }
       const paidWeeks = await stepEarnings(session);
@@ -670,8 +665,7 @@ describe("onchain beta HTTP journey", () => {
       });
       expect(scenRes.status).toBe(200);
       for (let i = 0; i < 15; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
         await touchReference();
         const res = await callRoute(investmentGET, {
           method: "GET",

@@ -30,7 +30,7 @@ import { useTestDatabase } from "../helpers/db";
 import { seedTreasury } from "../helpers/factories";
 import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
-import { drainJobs } from "../helpers/worker";
+import { drainChainJobs, drainJobs } from "../helpers/worker";
 
 useTestDatabase();
 
@@ -96,8 +96,7 @@ async function addMoneyAndComplete(cookie: string, amountKobo: string, key: stri
   expect(complete.status).toBe(200);
   const handle = await testnet();
   for (let i = 0; i < 8; i += 1) {
-    await drainJobs();
-    await handle.mine(3);
+    await drainChainJobs(handle);
   }
   return id;
 }
@@ -140,8 +139,7 @@ async function sweepAndDrive(handle: Awaited<ReturnType<typeof testnet>>, stockI
   for (let i = 0; i < 14; i += 1) {
     await touchReference(stockId);
     await customerOrderExecutor.sweep();
-    await drainJobs();
-    await handle.mine(3);
+    await drainChainJobs(handle);
     const order = await getOrder(cookie, orderId);
     if (["completed", "failed", "cancelled", "expired"].includes(order.status)) return order;
   }
@@ -267,7 +265,9 @@ describe("customer waiting orders", () => {
     await db.customerOrder.update({ where: { id: orderRow.id }, data: { limitPriceMicroUsd: worst } });
     await touchReference(stock.id);
     await customerOrderExecutor.sweep();
-    await drainJobs();
+    await drainJobs({
+      until: async () => Boolean(await db.investment.findUnique({ where: { key: `${orderRow.key}:investment` } })),
+    });
     expect(await db.investment.count({ where: { key: `${orderRow.key}:investment` } })).toBe(1);
   });
 
@@ -315,8 +315,7 @@ describe("customer waiting orders", () => {
     });
     expect(complete.status).toBe(200);
     for (let i = 0; i < 12; i += 1) {
-      await drainJobs();
-      await handle.mine(3);
+      await drainChainJobs(handle);
     }
     // The landed transfer is held in the funding transaction: a cashReserved
     // journal moves exactly the deposit's USD amount from spendable cash to the
@@ -375,8 +374,7 @@ describe("customer waiting orders", () => {
       });
       expect(complete.status).toBe(200);
       for (let i = 0; i < 12; i += 1) {
-        await drainJobs();
-        await handle.mine(3);
+        await drainChainJobs(handle);
       }
     } finally {
       progress.mockRestore();
@@ -566,8 +564,7 @@ describe("customer waiting orders", () => {
     expect(buy.status).toBe(201);
     for (let i = 0; i < 14; i += 1) {
       await touchReference(stock.id);
-      await drainJobs();
-      await handle.mine(3);
+      await drainChainJobs(handle);
       const o = await getOrder(cookie, dataOf<AppOrderDto>(buy.json).id);
       if (["completed", "failed"].includes(o.status)) break;
     }
@@ -666,8 +663,7 @@ describe("customer waiting orders", () => {
     expect(dataOf<AppOrderDto>(res.json).id).toBe(order.id);
 
     for (let i = 0; i < 12; i += 1) {
-      await drainJobs();
-      await handle.mine(3);
+      await drainChainJobs(handle);
     }
     const done = await getOrder(cookie, order.id);
     expect(done.status).toBe("completed");

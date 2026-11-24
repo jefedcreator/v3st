@@ -49,3 +49,10 @@ export async function drainJobs(opts?: {
   }
   return { ran };
 }
+
+export async function drainChainJobs(chain: { mine(blocks: number): Promise<void> }): Promise<void> {
+  // Onchain jobs rearm while waiting for confirmations. Mine between small
+  // batches so simulated time cannot drive hundreds of retries at one block.
+  await drainJobs({ maxSteps: 8 });
+  await chain.mine(3);
+}
