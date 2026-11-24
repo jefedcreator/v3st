@@ -2,6 +2,8 @@ import type { ProviderId, ProviderMode, SettlementModel } from "@/server/prisma"
 
 import type { Rate } from "@/utils/money";
 
+import type { PaystackDeposits } from "./paystack/deposit";
+
 export type { ProviderId, ProviderMode, SettlementModel };
 
 export type Chain = "base" | "solana";
@@ -92,6 +94,7 @@ export type WebhookHint = {
 
 export interface RampProvider {
   readonly id: ProviderId;
+  readonly paystackDeposits?: PaystackDeposits;
   readonly mode: ProviderMode;
   readonly settlementModel: SettlementModel;
   rates(): Promise<{ buy: Rate; sell: Rate; asOf: Date }>;

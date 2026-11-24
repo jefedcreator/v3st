@@ -34,6 +34,7 @@ class ComplianceService {
       ngnAmount: bigint;
       usdAmount: bigint;
       at: Date;
+      existingOrderId?: string;
     },
   ): Promise<Customer> {
     await lockRows(tx, "users", [input.userId]);
@@ -64,6 +65,7 @@ class ComplianceService {
       direction: input.direction,
       status: { notIn: [...CLOSED_STATUSES] },
     };
+    if (input.existingOrderId) baseWhere.id = { not: input.existingOrderId };
     const daySum = await tx.rampOrder.aggregate({
       _sum: { ngnAmount: true },
       where: { ...baseWhere, createdAt: { gte: dayStart } },

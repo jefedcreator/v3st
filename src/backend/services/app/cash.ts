@@ -5,10 +5,13 @@ import { customerReference, toKobo } from "@/backend/services/app/format";
 import { customerChain } from "@/backend/services/app/network";
 import { appOnboardingService } from "@/backend/services/app/onboarding";
 import { bankAccountService } from "@/backend/services/bank-accounts";
+import { depositCheckout } from "@/backend/services/deposits/dto";
 import { depositService } from "@/backend/services/deposits";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
 import { orderService } from "@/backend/services/orders";
+import { PAYSTACK_FX_MAX_AGE_SECONDS, paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
+import { readAnvilUsdNgnFx } from "@/backend/services/ramp/paystack/fx";
 import { ratesService } from "@/backend/services/rates";
 import { scenarioService } from "@/backend/services/scenarios";
 import { securityService } from "@/backend/services/security";
@@ -28,7 +31,7 @@ export function depositProgress(order: RampOrder): { status: AppProgress; title:
   switch (order.status) {
     case "created":
     case "awaiting_transfer":
-      return { status: "waiting", title: "Waiting for your transfer" };
+      return { status: "waiting", title: order.provider === "paystack" ? "Waiting for your payment" : "Waiting for your transfer" };
     case "received":
     case "funded":
       return { status: "processing", title: "Adding to your cash" };
@@ -66,7 +69,9 @@ class AppCashService {
     const chain = customerChain();
     let rate: Rate | null = null;
     try {
-      rate = (await ratesService.display()).payoutRate;
+      rate = chain === "testnet" && paystackCashEnabled()
+        ? (await readAnvilUsdNgnFx(PAYSTACK_FX_MAX_AGE_SECONDS)).rate
+        : (await ratesService.display()).payoutRate;
     } catch {
       rate = null;
     }
@@ -85,7 +90,7 @@ class AppCashService {
 
   private depositDto(order: RampOrder): AppDepositDto {
     const { status, title } = depositProgress(order);
-    const payTo: AppPayToDto | null = order.payToAccountNumber
+    const payTo: AppPayToDto | null = order.provider !== "paystack" && order.payToAccountNumber
       ? {
           bank_name: order.payToBankName ?? "",
           account_number: order.payToAccountNumber,
@@ -95,7 +100,7 @@ class AppCashService {
           expires_at: order.expiresAt ? order.expiresAt.toISOString() : null,
         }
       : null;
-    return {
+    const dto = {
       id: order.id,
       reference: customerReference(order.id),
       status,
@@ -104,9 +109,11 @@ class AppCashService {
       fee_kobo: order.feeNgn === null ? null : order.feeNgn.toString(),
       you_get_kobo:
         order.feeNgn === null ? null : (order.ngnAmount - order.feeNgn).toString(),
-      pay_to: payTo,
       created_at: order.createdAt.toISOString(),
     };
+    const checkout = depositCheckout(order);
+    if (checkout) return { ...dto, pay_to: null, collection_instruction: checkout };
+    return { ...dto, pay_to: payTo };
   }
 
   async addMoney(
@@ -119,7 +126,7 @@ class AppCashService {
       userId,
       { ngn_amount: amountKobo },
       `app-deposit:${userId}:${clientKey}`,
-      { chain: customerChain() },
+      { chain: customerChain(), paystackCash: true },
     );
     const order = await db.rampOrder.findUniqueOrThrow({ where: { id: deposit.id } });
     return { dto: this.depositDto(order), created };
@@ -175,7 +182,7 @@ class AppCashService {
     const quote = await withdrawalService.quote(
       userId,
       { ngn_amount: amountKobo },
-      { chain: customerChain() },
+      { chain: customerChain(), paystackCash: true },
     );
     const to = await this.bankAccount(userId);
     if (!to) {

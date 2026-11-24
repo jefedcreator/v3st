@@ -1,5 +1,7 @@
+import { now } from "@/backend/clock";
 import type { RampOrder, TradeOrder } from "@/server/prisma";
 import { integrationModes } from "@/backend/integrations/beta-policy";
+import { hostedCheckout, type HostedCheckout } from "@/backend/services/ramp/paystack/deposit";
 import { tradeToDto } from "@/backend/services/trades";
 import { betaDto, type BetaDto, type RateDto, type TradeDto } from "@/types/dto";
 import { formatMinor, rateToDto, type Rate } from "@/utils/money";
@@ -35,6 +37,7 @@ export type DepositDto = {
     reference: string | null;
     test_details_only: true;
   } | null;
+  collection_instruction?: HostedCheckout | null;
   stock_id: string | null;
   trade: TradeDto | null;
   provider: string;
@@ -43,8 +46,14 @@ export type DepositDto = {
   updated_at: string;
 };
 
+export function depositCheckout(order: RampOrder): HostedCheckout | null {
+  if (order.provider !== "paystack" || order.status !== "awaiting_transfer" ||
+      order.holdReason || !order.expiresAt || order.expiresAt <= now()) return null;
+  return hostedCheckout(order.checkoutUrl);
+}
+
 export function toDepositDto(order: RampOrder, trade?: TradeOrder | null): DepositDto {
-  return {
+  const dto: DepositDto = {
     id: order.id,
     status: order.status,
     hold_reason: order.holdReason,
@@ -57,7 +66,7 @@ export function toDepositDto(order: RampOrder, trade?: TradeOrder | null): Depos
         ? rateToDto(reduceRate({ kobo: order.rateKobo, microUsd: order.rateMicroUsd }))
         : null,
     expires_at: order.expiresAt?.toISOString() ?? null,
-    bank_details: order.payToAccountNumber
+    bank_details: order.provider !== "paystack" && order.payToAccountNumber
       ? {
           bank_name: order.payToBankName ?? "",
           account_number: order.payToAccountNumber,
@@ -69,8 +78,10 @@ export function toDepositDto(order: RampOrder, trade?: TradeOrder | null): Depos
     stock_id: order.stockId,
     trade: trade ? tradeToDto(trade) : null,
     provider: order.provider,
-    beta: betaDto(integrationModes().yellowcard),
+    beta: betaDto(order.provider === "paystack" ? order.providerMode : integrationModes().yellowcard),
     created_at: order.createdAt.toISOString(),
     updated_at: order.updatedAt.toISOString(),
   };
+  if (order.provider === "paystack") dto.collection_instruction = depositCheckout(order);
+  return dto;
 }

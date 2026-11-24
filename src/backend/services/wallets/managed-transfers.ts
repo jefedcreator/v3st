@@ -2,7 +2,7 @@ import { type Address, type Hex, encodeFunctionData, keccak256, toHex, zeroAddre
 
 import { db, withTx } from "@/server/db";
 import type { ChainTransfer, Prisma } from "@/server/prisma";
-import { assertBetaStage } from "@/backend/integrations/onchain-policy";
+import { assertBetaStage, TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
 import { chainObject, chainTarget, publicClientOn, rpcOn, walletClientOn, relayerOn } from "@/backend/services/onchain/chains";
 import { manifestFor, settlementAssetKeyOn, verifyManifest, type NetworkManifest } from "@/backend/services/onchain/manifests";
 import { settlementTokenAbi } from "@/backend/services/onchain/abis";
@@ -17,7 +17,7 @@ import { ConflictException, ServiceUnavailableException } from "@/utils/exceptio
 const NON_MINEABLE_POLL_MS = 1_000;
 const NON_MINEABLE_WAIT_MS = 120_000;
 
-async function perform(
+export async function performManagedTransfer(
   t: Pick<ChainTransfer, "key" | "fromAddress" | "toAddress" | "amount">,
   chainId: number,
   mint = false,
@@ -30,9 +30,6 @@ async function perform(
   const settlement = manifest.contracts.TestSettlementToken!.address;
   const requestHash = sha256Hex(canonicalJson([manifest.deploymentId, t.fromAddress, t.toAddress, t.amount.toString()]));
   let payload = await db.localChainTransfer.findUnique({ where: { key: t.key } });
-  if (payload && (payload.requestHash !== requestHash || payload.deploymentId !== manifest.deploymentId)) {
-    throw new ConflictException("Transfer context changed; reconciliation required", "OPERATION_UNRESOLVED");
-  }
   if (!payload) {
     const gasPrice = BigInt(await rpcOn<Hex>(chainId, "eth_gasPrice"));
     payload = await withTx(async (tx) => {
@@ -47,6 +44,9 @@ async function perform(
       const input: Prisma.LocalChainTransferCreateInput = { key: t.key, deploymentId: manifest.deploymentId, requestHash, nonce, txHash: keccak256(signedTx), signedTx };
       return tx.localChainTransfer.create({ data: input });
     });
+  }
+  if (payload.requestHash !== requestHash || payload.deploymentId !== manifest.deploymentId) {
+    throw new ConflictException("Transfer context changed; reconciliation required", "OPERATION_UNRESOLVED");
   }
   if (!(await txExists(payload.txHash as Hex, chainId))) {
     await client.sendRawTransaction({ serializedTransaction: payload.signedTx as Hex });
@@ -86,7 +86,7 @@ async function perform(
 // Sepolia), signed by that network's own relayer key.
 export async function progressManagedTransfer(t: ChainTransfer): Promise<ChainTransfer> {
   const chainId = chainIdForLedgerChain(t.chain);
-  const { status, txHash } = await perform(t, chainId);
+  const { status, txHash } = await performManagedTransfer(t, chainId);
   const data: Prisma.ChainTransferUpdateInput = { status, txHash, failureReason: status === "failed" ? "EXECUTION_REVERTED" : null };
   return db.chainTransfer.update({ where: { id: t.id }, data });
 }
@@ -95,6 +95,13 @@ export async function progressManagedTransfer(t: ChainTransfer): Promise<ChainTr
 // retained across restarts; a seed retry cannot issue additional test settlement
 // tokens.
 export async function seedManagedTreasury(chainId: number, key: string, toAddress: string, amount: Prisma.Decimal): Promise<void> {
-  const result = await perform({ key: `seed:${key}`, fromAddress: zeroAddress, toAddress, amount }, chainId, true);
+  const result = await performManagedTransfer({ key: `seed:${key}`, fromAddress: zeroAddress, toAddress, amount }, chainId, true);
   if (result.status !== "confirmed") throw new ServiceUnavailableException("Managed treasury funding failed", "NETWORK_UNHEALTHY");
+}
+
+// Paystack collection issuance uses the persisted signed transaction and the
+// same confirmed-receipt checks as the existing managed rail.
+export async function mintPaystackDeposit(orderId: string, recipient: string, amount: Prisma.Decimal): Promise<void> {
+  const result = await performManagedTransfer({ key: `paystack-deposit:${orderId}`, fromAddress: zeroAddress, toAddress: recipient, amount }, TESTNET_CHAIN_ID, true);
+  if (result.status !== "confirmed") throw new RetryableError("PAYSTACK_MINT_REVERTED");
 }

@@ -407,6 +407,9 @@ model WithdrawalQuote {
     debitUsdc     BigInt
     rateKobo      BigInt
     rateMicroUsd  BigInt
+    quoteFeedAddress String?
+    quoteRoundId     String?
+    quoteObservedAt  DateTime?
     chain         String
     stockId       String?
     sellQuantity  Decimal? @db.Decimal(78, 0)
@@ -433,6 +436,17 @@ model RampOrder {
     idempotencyKey      String          @unique
     requestHash         String
     providerRef         String?
+    checkoutUrl         String?
+    quoteFeedAddress    String?
+    quoteRoundId        String?
+    quoteObservedAt     DateTime?
+    depositPaidAt       DateTime?
+    depositTransactionId BigInt?
+    depositRecipient    String?
+    depositRefundRef    String?
+    paystackPayoutWallet String?
+    paystackRecipientCode String?
+    paystackPayoutStage String?
     ngnAmount           BigInt
     feeNgn              BigInt?
     usdAmount           BigInt?

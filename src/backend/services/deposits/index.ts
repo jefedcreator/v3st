@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
+
+import { env } from "@/env";
 import type { ChainTransfer, RampOrder, TradeOrder } from "@/server/prisma";
 import { db, lockRows, withTx, type Tx } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
+import { TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
 import { alertService } from "@/backend/services/alerts";
 import { bankAccountService } from "@/backend/services/bank-accounts";
 import { complianceService, customerFor } from "@/backend/services/compliance";
@@ -19,6 +23,10 @@ import {
 } from "@/backend/services/ledger/postings";
 import { orderService } from "@/backend/services/orders";
 import { ProviderError } from "@/backend/services/ramp/errors";
+import { withLease } from "@/backend/services/jobs/lease";
+import { paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
+import type { PaystackDeposits } from "@/backend/services/ramp/paystack/deposit";
+import { mintPaystackDeposit } from "@/backend/services/wallets/managed-transfers";
 import { rampRegistry } from "@/backend/services/ramp";
 import { ratesService } from "@/backend/services/rates";
 import { RetryableError } from "@/backend/services/jobs/types";
@@ -27,12 +35,12 @@ import { tradeService } from "@/backend/services/trades";
 import { testnetWalletService } from "@/backend/services/wallets/testnet";
 import { executionAccounts } from "@/backend/services/wallets/execution-accounts";
 import { CHAINS, type Chain } from "@/backend/services/wallets/chains";
-import type { Chain as RampChain } from "@/backend/services/ramp/types";
+import type { Chain as RampChain, RampProvider } from "@/backend/services/ramp/types";
 import { walletService } from "@/backend/services/wallets";
 import type { CustomerChain } from "@/backend/services/app/network";
 import { canonicalJson, sha256Hex } from "@/utils";
-import { fromDbRaw } from "@/utils/asset-units";
-import { ConflictException, ForbiddenException, UnprocessableEntityException } from "@/utils/exceptions";
+import { fromDbRaw, toDbRaw } from "@/utils/asset-units";
+import { ConflictException, ForbiddenException, UnprocessableEntityException, ServiceUnavailableException } from "@/utils/exceptions";
 import { ngnToUsd } from "@/utils/money";
 
 import { toDepositDto, type DepositDto } from "./dto";
@@ -46,16 +54,30 @@ class DepositService {
     userId: string,
     body: DepositBody,
     idempotencyKey: string,
-    opts?: { chain?: CustomerChain; holdFor?: { key: string; orderId: string } },
+    opts?: { chain?: CustomerChain; paystackCash?: boolean; holdFor?: { key: string; orderId: string } },
   ): Promise<{ deposit: DepositDto; created: boolean }> {
     await controlsService.assertOpen("deposits", "DEPOSITS_PAUSED");
+    const key = `deposit:${userId}:${idempotencyKey}`;
+    const requestHash = sha256Hex(
+      canonicalJson({
+        ngn_amount: body.ngn_amount.toString(),
+        stock_id: body.stock_id ?? null,
+      }),
+    );
+    const replay = await db.rampOrder.findUnique({ where: { idempotencyKey: key } });
+    if (replay?.provider === "paystack") {
+      this.assertDepositReplay(replay, requestHash);
+      return this.createdDeposit(replay, false);
+    }
     const stock = body.stock_id ? await stockService.get(body.stock_id) : null;
     if (stock && stock.networkId !== null) {
       throw new UnprocessableEntityException("Onchain stocks are bought through investment orders", "CAPABILITY_UNAVAILABLE");
     }
     const hasLocalCatalog = await db.stock.count({ where: { chain: "testnet", networkId: { not: null }, enabled: true } });
     const fundingChain = stock?.chain ?? opts?.chain ?? (hasLocalCatalog > 0 ? "testnet" : policy.defaultChain);
-    if (fundingChain === "testnet") await testnetWalletService.ensureExecutionAccount(userId);
+    const usePaystack = opts?.paystackCash === true && fundingChain === "testnet" &&
+      !stock && !opts.holdFor && paystackCashEnabled();
+    if (!usePaystack && fundingChain === "testnet") await testnetWalletService.ensureExecutionAccount(userId);
     if (fundingChain === "basesepolia") await executionAccounts.ensure(userId, 84532);
     const bankAccount = await bankAccountService.getActiveRow(userId);
     if (!bankAccount) {
@@ -64,34 +86,31 @@ class DepositService {
         "BANK_ACCOUNT_REQUIRED",
       );
     }
-    const provider = await rampRegistry.selectForNewOrder("in");
-    const display = await ratesService.display();
-    const estimatedUsd = ngnToUsd(body.ngn_amount, display.depositRate, "floor");
-    const key = `deposit:${userId}:${idempotencyKey}`;
-    const requestHash = sha256Hex(
-      canonicalJson({
-        ngn_amount: body.ngn_amount.toString(),
-        stock_id: body.stock_id ?? null,
-      }),
-    );
+    if (usePaystack && await controlsService.isPaused("provider:paystack")) {
+      throw new ServiceUnavailableException("The payment sandbox is unavailable.", "RAIL_UNAVAILABLE");
+    }
+    const provider = usePaystack ? rampRegistry.get("paystack") : await rampRegistry.selectForNewOrder("in");
+    if (usePaystack) this.paystackAdapter(provider);
+    const estimatedUsd = usePaystack
+      ? null
+      : ngnToUsd(body.ngn_amount, (await ratesService.display()).depositRate, "floor");
+
     const created = await withTx(async (tx) => {
+      await lockRows(tx, "users", [userId]);
       const existing = await tx.rampOrder.findUnique({ where: { idempotencyKey: key } });
       if (existing) {
-        if (existing.requestHash !== requestHash) {
-          throw new ConflictException(
-            "Idempotency key reused with a different body",
-            "IDEMPOTENCY_KEY_REUSED",
-          );
-        }
+        this.assertDepositReplay(existing, requestHash);
         return { order: existing, created: false };
       }
-      await complianceService.assertCanTransact(tx, {
-        userId,
-        direction: "in",
-        ngnAmount: body.ngn_amount,
-        usdAmount: estimatedUsd,
-        at: now(),
-      });
+      if (estimatedUsd !== null) {
+        await complianceService.assertCanTransact(tx, {
+          userId,
+          direction: "in",
+          ngnAmount: body.ngn_amount,
+          usdAmount: estimatedUsd,
+          at: now(),
+        });
+      }
       const order = await tx.rampOrder.create({
         data: {
           userId,
@@ -103,6 +122,7 @@ class DepositService {
           status: "created",
           idempotencyKey: key,
           requestHash,
+          providerRef: usePaystack ? `v3st-${randomUUID()}` : null,
           ngnAmount: body.ngn_amount,
           chain: fundingChain,
           stockId: stock?.id ?? null,
@@ -122,15 +142,28 @@ class DepositService {
       }
       return { order, created: true };
     });
-    if (created.created) {
+    return this.createdDeposit(created.order, created.created);
+  }
+
+  private assertDepositReplay(order: RampOrder, requestHash: string): void {
+    if (order.requestHash !== requestHash) {
+      throw new ConflictException(
+        "Idempotency key reused with a different body",
+        "IDEMPOTENCY_KEY_REUSED",
+      );
+    }
+  }
+
+  private async createdDeposit(original: RampOrder, created: boolean) {
+    if (created || (original.provider === "paystack" && original.status === "created")) {
       await Promise.race([
-        this.progress(created.order.id).catch(() => undefined),
+        this.progress(original.id).catch(() => undefined),
         new Promise((resolve) => setTimeout(resolve, 8_000)),
       ]);
     }
-    const order = await db.rampOrder.findUniqueOrThrow({ where: { id: created.order.id } });
+    const order = await db.rampOrder.findUniqueOrThrow({ where: { id: original.id } });
     const trade = await db.tradeOrder.findFirst({ where: { orderId: order.id } });
-    return { deposit: toDepositDto(order, trade), created: created.created };
+    return { deposit: toDepositDto(order, trade), created };
   }
 
   async get(userId: string, id: string): Promise<DepositDto> {
@@ -160,7 +193,203 @@ class DepositService {
     });
   }
 
+  private paystackAdapter(provider: RampProvider): PaystackDeposits {
+    if (provider.id !== "paystack" || provider.mode !== "sandbox" ||
+        provider.settlementModel !== "direct_chain" || !provider.paystackDeposits) {
+      throw new ServiceUnavailableException("The payment sandbox is unavailable.", "RAIL_UNAVAILABLE");
+    }
+    return provider.paystackDeposits;
+  }
+
+  private async lockPaystackQuote(order: RampOrder, adapter: PaystackDeposits): Promise<RampOrder> {
+    try {
+      const quote = await adapter.quote(order.ngnAmount);
+      if (quote.ngnAmount !== order.ngnAmount || quote.usdAmount <= 0n ||
+          quote.source.chainId !== TESTNET_CHAIN_ID || quote.expiresAt <= now()) {
+        throw new RetryableError("PAYSTACK_QUOTE_INVALID");
+      }
+      const { accountAddress } = await testnetWalletService.ensureExecutionAccount(order.userId);
+      return await withTx(async (tx) => {
+        const current = await orderService.loadForUpdate(tx, order.id);
+        if (current.expiresAt || current.status !== "created") return current;
+        await complianceService.assertCanTransact(tx, {
+          userId: current.userId,
+          direction: "in",
+          ngnAmount: current.ngnAmount,
+          usdAmount: quote.usdAmount,
+          at: now(),
+          existingOrderId: current.id,
+        });
+        return tx.rampOrder.update({
+          where: { id: current.id },
+          data: {
+            feeNgn: quote.feeNgn,
+            usdAmount: quote.usdAmount,
+            rateKobo: quote.rate.kobo,
+            rateMicroUsd: quote.rate.microUsd,
+            quoteFeedAddress: quote.source.feedAddress,
+            quoteRoundId: quote.source.roundId.toString(),
+            quoteObservedAt: quote.source.observedAt,
+            expiresAt: quote.expiresAt,
+            depositRecipient: accountAddress,
+          },
+        });
+      });
+    } catch (error) {
+      if (!(error instanceof ForbiddenException || error instanceof ConflictException ||
+            (error instanceof ProviderError && error.kind === "rejected"))) throw error;
+      return withTx(async (tx) => {
+        const current = await orderService.loadForUpdate(tx, order.id);
+        if (current.status !== "created" || current.expiresAt) return current;
+        return orderService.transition(tx, {
+          order: current, to: "failed", patch: { failureReason: error.code }, actor: "system",
+        });
+      });
+    }
+  }
+
+  private async progressPaystack(orderId: string, refundActor?: string): Promise<void> {
+    await withLease(`paystack-deposit:${orderId}`, 180, async () => {
+      let order = await db.rampOrder.findUniqueOrThrow({ where: { id: orderId } });
+      if (order.kind !== "deposit" || order.provider !== "paystack") return;
+      if (order.status !== "created" && order.status !== "awaiting_transfer" &&
+          order.status !== "expired" && order.status !== "received") return;
+      const reference = order.providerRef;
+      if (order.chain !== "testnet" || order.stockId !== null || !reference) {
+        throw new RetryableError("PAYSTACK_ORDER_INVALID");
+      }
+      const adapter = this.paystackAdapter(rampRegistry.forOrder(order));
+
+      if (order.status === "created" && !order.expiresAt) {
+        order = await this.lockPaystackQuote(order, adapter);
+        if (order.status !== "created") return;
+      }
+
+      const { expiresAt, depositRecipient, usdAmount } = order;
+      if (!expiresAt || !depositRecipient || usdAmount === null || usdAmount <= 0n) {
+        throw new RetryableError("PAYSTACK_QUOTE_MISSING");
+      }
+
+      let payment: Awaited<ReturnType<PaystackDeposits["verify"]>> = null;
+      if (order.status === "created") {
+        let checkoutUrl: string | null = null;
+        if (now() < expiresAt && !refundActor) {
+          try {
+            const callbackUrl = new URL(`/activity/dep_${encodeURIComponent(orderId)}`, env.NEXT_PUBLIC_APP_URL);
+            checkoutUrl = (await adapter.initialize(reference, order.ngnAmount, callbackUrl.href)).checkout_url;
+          } catch (error) {
+            payment = await adapter.verify(reference);
+            if (!payment) throw error;
+          }
+        }
+        order = await withTx(async (tx) => {
+          const current = await orderService.loadForUpdate(tx, orderId);
+          if (current.status !== "created") return current;
+          return orderService.transition(tx, {
+            order: current, to: "awaiting_transfer", patch: { checkoutUrl }, actor: "system",
+          });
+        });
+        if (checkoutUrl) return;
+      }
+
+      if (order.status === "awaiting_transfer" || order.status === "expired") {
+        if (!order.depositRefundRef) {
+          payment ??= await adapter.verify(reference);
+          if (!payment) {
+            if (refundActor) throw new ConflictException("The payment has not been confirmed.");
+            if (order.status === "awaiting_transfer" && now() >= expiresAt) {
+              await withTx(async (tx) => {
+                const current = await orderService.loadForUpdate(tx, orderId);
+                if (current.status !== "awaiting_transfer") return;
+                await orderService.transition(tx, { order: current, to: "expired", actor: "system" });
+              });
+            }
+            return;
+          }
+          const { amountKobo, paidAt, transactionId } = payment;
+          if (paidAt > now()) throw new RetryableError("PAYSTACK_PAYMENT_TIME_INVALID");
+          const mismatch = amountKobo !== order.ngnAmount;
+          const needsRefund = Boolean(refundActor) || mismatch || paidAt >= expiresAt;
+          order = await withTx(async (tx) => {
+            const current = await orderService.loadForUpdate(tx, orderId);
+            if (current.depositRefundRef || (current.status !== "awaiting_transfer" && current.status !== "expired")) {
+              return current;
+            }
+            return orderService.transition(tx, {
+              order: current,
+              to: needsRefund ? current.status : "received",
+              patch: {
+                receivedNgn: amountKobo,
+                depositPaidAt: paidAt,
+                depositTransactionId: BigInt(transactionId),
+                depositRefundRef: needsRefund ? `refund-${reference}` : null,
+                checkoutUrl: null,
+                holdReason: mismatch ? "amount_mismatch" : needsRefund ? "needs_review" : null,
+              },
+              jobs: needsRefund ? [{ kind: "deposit.progress", subjectId: orderId }] : [],
+              actor: refundActor ?? "system",
+            });
+          });
+        }
+
+        if (order.depositRefundRef) {
+          if (order.depositTransactionId === null || order.receivedNgn === null) {
+            throw new RetryableError("PAYSTACK_REFUND_CONTEXT_MISSING");
+          }
+          const processed = await adapter.refund({
+            transactionId: order.depositTransactionId,
+            reference: order.depositRefundRef,
+            amountKobo: order.receivedNgn,
+          });
+          if (!processed) {
+            await jobService.enqueue(db, {
+              kind: "deposit.progress", subjectId: orderId, runAt: new Date(now().getTime() + 60_000),
+            });
+            return;
+          }
+          await withTx(async (tx) => {
+            const current = await orderService.loadForUpdate(tx, orderId);
+            if (current.status !== "awaiting_transfer" && current.status !== "expired") return;
+            await orderService.transition(tx, {
+              order: current, to: "refunded", patch: { holdReason: null }, actor: "system",
+            });
+          });
+          return;
+        }
+      }
+
+      if (order.status !== "received" || refundActor) return;
+      if (order.depositPaidAt === null || order.depositPaidAt >= expiresAt ||
+          order.depositTransactionId === null || order.receivedNgn !== order.ngnAmount) {
+        throw new RetryableError("PAYSTACK_PAYMENT_CONTEXT_INVALID");
+      }
+      await mintPaystackDeposit(orderId, depositRecipient, toDbRaw(usdAmount));
+      await withTx(async (tx) => {
+        const current = await orderService.loadForUpdate(tx, orderId);
+        if (current.status !== "received") return;
+        const funded = await orderService.transition(tx, {
+          order: current,
+          to: "funded",
+          patch: { onchainFundedAt: now() },
+          journals: [depositReceivedDirect({
+            orderId, provider: "paystack", userId: current.userId, chain: "testnet", amount: usdAmount,
+          })],
+          actor: "system",
+        });
+        await orderService.transition(tx, { order: funded, to: "settled", actor: "system" });
+      });
+    });
+  }
+
   async progress(orderId: string): Promise<void> {
+    const route = await db.rampOrder.findUniqueOrThrow({
+      where: { id: orderId },
+      select: { provider: true, kind: true },
+    });
+    if (route.provider === "paystack" && route.kind === "deposit") {
+      await this.progressPaystack(orderId);
+      return;
+    }
     const retry: { code?: string; delayMs?: number } = {};
     await withTx(async (tx) => {
       const order = await orderService.loadForUpdate(tx, orderId);
@@ -572,6 +801,11 @@ class DepositService {
   }
 
   async requestRefund(orderId: string, actor: string): Promise<void> {
+    const order = await db.rampOrder.findUniqueOrThrow({ where: { id: orderId } });
+    if (order.provider === "paystack") {
+      await this.progressPaystack(orderId, actor);
+      return;
+    }
     await withTx(async (tx) => {
       const order = await orderService.loadForUpdate(tx, orderId);
       if (order.kind !== "deposit") return;
