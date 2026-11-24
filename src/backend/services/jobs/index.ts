@@ -20,7 +20,11 @@ async function raiseDeadAlert(job: Job): Promise<void> {
 }
 
 class JobService {
-  async enqueue(client: DbClient, input: JobInput, idleSince?: Date): Promise<boolean> {
+  async enqueue(
+    client: DbClient,
+    input: JobInput,
+    options?: { idleSince?: Date; recoverDead?: boolean },
+  ): Promise<boolean> {
     const at = now();
     const runAt = input.runAt ?? at;
     const affected = await client.$executeRawUnsafe(
@@ -31,24 +35,31 @@ class JobService {
          "subjectId" = EXCLUDED."subjectId",
          payload = EXCLUDED.payload,
          status = CASE
-           WHEN "jobs".status = 'dead' THEN 'dead'
-           WHEN "jobs".status = 'done' THEN 'pending'
+           WHEN "jobs".status = 'done' OR ("jobs".status = 'dead' AND $10::boolean) THEN 'pending'
            ELSE "jobs".status
          END,
-         attempts = CASE WHEN "jobs".status = 'done' THEN 0 ELSE "jobs".attempts END,
+         attempts = CASE
+           WHEN "jobs".status = 'done' OR ("jobs".status = 'dead' AND $10::boolean) THEN 0
+           ELSE "jobs".attempts
+         END,
          "runAt" = CASE
-           WHEN "jobs".status = 'dead' THEN "jobs"."runAt"
-           WHEN "jobs".status = 'done' THEN EXCLUDED."runAt"
+           WHEN "jobs".status = 'done' OR ("jobs".status = 'dead' AND $10::boolean) THEN EXCLUDED."runAt"
            WHEN "jobs".status = 'pending' THEN LEAST("jobs"."runAt", EXCLUDED."runAt")
            ELSE "jobs"."runAt"
          END,
          "rearmAt" = CASE
            WHEN "jobs".status = 'running' THEN EXCLUDED."runAt"
+           WHEN "jobs".status = 'dead' AND $10::boolean THEN NULL
            ELSE "jobs"."rearmAt"
+         END,
+         "lastError" = CASE
+           WHEN "jobs".status = 'dead' AND $10::boolean THEN NULL
+           ELSE "jobs"."lastError"
          END,
          "updatedAt" = EXCLUDED."updatedAt"
        WHERE $9::timestamptz IS NULL OR (
-         "jobs".status = 'done' AND "jobs"."updatedAt" <= ($9::timestamptz AT TIME ZONE 'UTC')
+         ("jobs".status = 'done' OR ("jobs".status = 'dead' AND $10::boolean))
+         AND "jobs"."updatedAt" <= ($9::timestamptz AT TIME ZONE 'UTC')
        )`,
       newCuid(),
       input.kind,
@@ -58,7 +69,8 @@ class JobService {
       runAt,
       MAX_ATTEMPTS,
       at,
-      idleSince ?? null,
+      options?.idleSince ?? null,
+      options?.recoverDead ?? false,
     );
     return affected > 0;
   }

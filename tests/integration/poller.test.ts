@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import { now } from "@/backend/clock";
 import { jobService } from "@/backend/services/jobs";
+import { PermanentJobError } from "@/backend/services/jobs/types";
 import { pollOpenWork } from "@/backend/services/orders/poller";
 import { db } from "@/server/db";
 
@@ -24,16 +25,15 @@ function makePaidPayout(overrides: Parameters<typeof makeOrder>[0] = {}) {
   });
 }
 
-it("polls a referenced paid sandbox payout after open work and waits before rechecking", async () => {
+it("polls an old paid sandbox payout after open work and waits before rechecking", async () => {
   const at = setNow("2026-11-24T10:00:00Z");
-  const paid = await makePaidPayout({ providerRef: "paid-sandbox" });
+  const paid = await makePaidPayout({
+    providerRef: "paid-sandbox",
+    updatedAt: new Date("2026-10-01T10:00:00Z"),
+  });
   await makePaidPayout();
   await makePaidPayout({ providerRef: "simulated", providerMode: "simulated" });
   await makePaidPayout({ providerRef: "legacy", provider: "yellowcard" });
-  await makePaidPayout({
-    providerRef: "old",
-    updatedAt: new Date("2026-11-23T09:59:59Z"),
-  });
   const open = await makeOrder({ kind: "withdrawal", direction: "out", status: "submitted" });
 
   expect(await pollOpenWork(at)).toBe(2);
@@ -49,6 +49,39 @@ it("polls a referenced paid sandbox payout after open work and waits before rech
   expect(await pollOpenWork(setNow("2026-11-24T10:15:59Z"))).toBe(1);
   expect(await pollOpenWork(setNow("2026-11-24T10:16:00Z"))).toBe(2);
   expect(await db.job.count()).toBe(2);
+});
+
+it("recovers a dead paid Paystack check after cooldown while leaving a dead legacy job alone", async () => {
+  setNow("2026-11-24T10:00:00Z");
+  const paid = await makePaidPayout({
+    providerRef: "dead-paid",
+    updatedAt: new Date("2026-10-01T10:00:00Z"),
+  });
+  const legacy = await makeOrder({ kind: "withdrawal", direction: "out", status: "submitted" });
+  for (const subjectId of [paid.id, legacy.id]) {
+    await jobService.enqueue(db, { kind: "payout.progress", subjectId });
+  }
+  const jobs = await jobService.claim("worker", 10, now());
+  expect(jobs).toHaveLength(2);
+  for (const job of jobs) {
+    await jobService.enqueue(db, { kind: "payout.progress", subjectId: job.subjectId });
+    await jobService.fail(job, new PermanentJobError("TEST_FAILURE"), now());
+  }
+
+  expect(await pollOpenWork(setNow("2026-11-24T10:14:59Z"))).toBe(0);
+  expect(await pollOpenWork(setNow("2026-11-24T10:15:00Z"))).toBe(1);
+  expect(await db.job.findUniqueOrThrow({ where: { key: `payout.progress:${paid.id}` } })).toMatchObject({
+    status: "pending",
+    runAt: new Date("2026-11-24T10:16:00Z"),
+    attempts: 0,
+    lastError: null,
+    rearmAt: null,
+  });
+  expect(await db.job.findUniqueOrThrow({ where: { key: `payout.progress:${legacy.id}` } })).toMatchObject({
+    status: "dead",
+    attempts: 1,
+    lastError: "TEST_FAILURE",
+  });
 });
 
 it("caps a sweep of paid payouts and schedules the remaining payout next", async () => {

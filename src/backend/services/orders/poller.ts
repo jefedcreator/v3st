@@ -3,12 +3,10 @@ import { policy } from "@/backend/config/policy";
 import { jobService } from "@/backend/services/jobs";
 import type { JobKind } from "@/backend/services/jobs/types";
 
-const paidPayoutWatchMs = 24 * 60 * 60_000;
 const paidPayoutCooldownMs = 15 * 60_000;
 const paidPayoutBatchSize = 4;
 
 async function pollPaidPaystackPayouts(at: Date): Promise<number> {
-  const watchFrom = new Date(at.getTime() - paidPayoutWatchMs);
   const idleSince = new Date(at.getTime() - paidPayoutCooldownMs);
   const runAt = new Date(at.getTime() + policy.schedule.pollEveryMinutes * 60_000);
   const payouts = await db.$queryRaw<Array<{ id: string }>>`
@@ -23,16 +21,19 @@ async function pollPaidPaystackPayouts(at: Date): Promise<number> {
       AND payout.chain = 'testnet'
       AND payout."stockId" IS NULL
       AND payout."providerRef" <> ''
-      AND payout."updatedAt" >= (${watchFrom}::timestamptz AT TIME ZONE 'UTC')
       AND (job.id IS NULL OR (
-        job.status = 'done' AND job."updatedAt" <= (${idleSince}::timestamptz AT TIME ZONE 'UTC')
+        job.status IN ('done', 'dead') AND job."updatedAt" <= (${idleSince}::timestamptz AT TIME ZONE 'UTC')
       ))
     ORDER BY COALESCE(job."updatedAt", payout."updatedAt"), payout.id
     LIMIT ${paidPayoutBatchSize}
   `;
   let count = 0;
   for (const payout of payouts) {
-    const queued = await jobService.enqueue(db, { kind: "payout.progress", subjectId: payout.id, runAt }, idleSince);
+    const queued = await jobService.enqueue(
+      db,
+      { kind: "payout.progress", subjectId: payout.id, runAt },
+      { idleSince, recoverDead: true },
+    );
     if (queued) count += 1;
   }
   return count;

@@ -4,7 +4,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { POST as paystackPOST } from "@/app/api/v1/webhooks/paystack/route";
 import { POST } from "@/app/api/v1/webhooks/yellowcard/route";
+import { now } from "@/backend/clock";
 import { jobService } from "@/backend/services/jobs";
+import { PermanentJobError } from "@/backend/services/jobs/types";
 import { pollOpenWork } from "@/backend/services/orders/poller";
 import { register, reset } from "@/backend/services/ramp";
 import { YellowCardProvider } from "@/backend/services/ramp/yellowcard";
@@ -149,7 +151,7 @@ it("converges Paystack webhook and polling work without rerouting persisted lega
   expect(await db.ledgerJournal.count()).toBe(0);
 });
 
-it("schedules verification for a paid Paystack payout when a reversal hint arrives", async () => {
+it("revives dead paid Paystack payout verification when a signed reversal hint arrives", async () => {
   const payout = await makeOrder({
     provider: "paystack",
     providerMode: "sandbox",
@@ -158,11 +160,20 @@ it("schedules verification for a paid Paystack payout when a reversal hint arriv
     kind: "withdrawal",
     status: "paid",
   });
+  await jobService.enqueue(db, { kind: "payout.progress", subjectId: payout.id });
+  const [deadJob] = await jobService.claim("worker", 1, now());
+  await jobService.fail(deadJob!, new PermanentJobError("TEST_FAILURE"), now());
   const body = paystackBody("transfer.reversed");
+  expect((await deliverPaystack(body, "f".repeat(128))).status).toBe(401);
+  expect(await db.job.findUnique({ where: { id: deadJob!.id } })).toMatchObject({ status: "dead" });
   expect((await deliverPaystack(body, paystackSignature(body))).status).toBe(200);
   const eventJob = await db.job.findFirstOrThrow({ where: { kind: "webhook.process" } });
   await webhookService.process(eventJob.subjectId);
-  expect(await db.job.findUnique({ where: { key: `payout.progress:${payout.id}` } })).not.toBeNull();
+  expect(await db.job.findUnique({ where: { id: deadJob!.id } })).toMatchObject({
+    status: "pending",
+    attempts: 0,
+    lastError: null,
+  });
   expect(await db.rampOrder.findUnique({ where: { id: payout.id } })).toMatchObject({ status: "paid" });
   expect(await db.ledgerJournal.count()).toBe(0);
 });

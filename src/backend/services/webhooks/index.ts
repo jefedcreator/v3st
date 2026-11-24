@@ -238,10 +238,11 @@ class WebhookService {
         data: { processedAt: now() },
       });
       if (updated.count === 0 || !order) return;
-      await jobService.enqueue(tx, {
-        kind: order.kind === "deposit" ? "deposit.progress" : "payout.progress",
-        subjectId: order.id,
-      });
+      await jobService.enqueue(
+        tx,
+        { kind: order.kind === "deposit" ? "deposit.progress" : "payout.progress", subjectId: order.id },
+        { recoverDead: true },
+      );
     });
   }
 }
