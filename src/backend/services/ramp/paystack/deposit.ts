@@ -7,7 +7,11 @@ import { createPaystackClient } from "./client";
 import { PAYSTACK_FX_MAX_AGE_SECONDS } from "./config";
 import { quoteAnvilPaystackPayIn, type PaystackFxQuote } from "./fx";
 
+export const PAYSTACK_CHECKOUT_UNAVAILABLE = "PAYSTACK_CHECKOUT_UNAVAILABLE";
+
 export type HostedCheckout = { kind: "hosted_checkout"; checkout_url: string };
+
+type RefundLookup = { transactionId: bigint; reference: string; amountKobo: bigint };
 
 type MoneyResult = {
   domain: string;
@@ -24,7 +28,7 @@ export type PaystackDepositClient = {
   }>;
   verifyPayment(reference: string): Promise<MoneyResult & { paid_at?: string | null; id?: number }>;
   createRefund(input: { transaction: string; reference: string; amountKobo: bigint }): Promise<unknown>;
-  findRefund(reference: string): Promise<(MoneyResult & { transaction: number }) | null>;
+  findRefund(input: RefundLookup): Promise<(Omit<MoneyResult, "reference"> & { reference?: string; transaction: number }) | null>;
 };
 
 export function hostedCheckout(url: string | null): HostedCheckout | null {
@@ -77,16 +81,18 @@ export function createPaystackDeposits(
       }
     },
 
-    async refund(input: { transactionId: bigint; reference: string; amountKobo: bigint }): Promise<boolean> {
-      const refund = await client.findRefund(input.reference);
+    async refund(input: RefundLookup): Promise<boolean> {
+      const refund = await client.findRefund(input);
       if (!refund) {
         await client.createRefund({
           transaction: input.transactionId.toString(), reference: input.reference, amountKobo: input.amountKobo,
         });
         return false;
       }
-      assertMatches(refund, input.reference);
-      if (BigInt(refund.transaction) !== input.transactionId || BigInt(refund.amount) !== input.amountKobo) {
+      if (refund.domain !== "test" || refund.currency !== "NGN" ||
+          (refund.reference !== undefined && refund.reference.toLowerCase() !== input.reference.toLowerCase()) ||
+          !Number.isSafeInteger(refund.transaction) || !Number.isSafeInteger(refund.amount) ||
+          BigInt(refund.transaction) !== input.transactionId || BigInt(refund.amount) !== input.amountKobo) {
         throw new ProviderError("transient", "PAYSTACK_REFUND_MISMATCH");
       }
       return refund.status === "processed";

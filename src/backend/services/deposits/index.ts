@@ -25,7 +25,7 @@ import { orderService } from "@/backend/services/orders";
 import { ProviderError } from "@/backend/services/ramp/errors";
 import { withLease } from "@/backend/services/jobs/lease";
 import { paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
-import type { PaystackDeposits } from "@/backend/services/ramp/paystack/deposit";
+import { PAYSTACK_CHECKOUT_UNAVAILABLE, type PaystackDeposits } from "@/backend/services/ramp/paystack/deposit";
 import { mintPaystackDeposit } from "@/backend/services/wallets/managed-transfers";
 import { rampRegistry } from "@/backend/services/ramp";
 import { ratesService } from "@/backend/services/rates";
@@ -273,23 +273,34 @@ class DepositService {
       let payment: Awaited<ReturnType<PaystackDeposits["verify"]>> = null;
       if (order.status === "created") {
         let checkoutUrl: string | null = null;
+        let checkoutUnavailable = false;
         if (now() < expiresAt && !refundActor) {
           try {
             const callbackUrl = new URL(`/activity/dep_${encodeURIComponent(orderId)}`, env.NEXT_PUBLIC_APP_URL);
             checkoutUrl = (await adapter.initialize(reference, order.ngnAmount, callbackUrl.href)).checkout_url;
           } catch (error) {
             payment = await adapter.verify(reference);
-            if (!payment) throw error;
+            if (!payment) {
+              if (!(error instanceof ProviderError) || error.kind !== "duplicate") throw error;
+              checkoutUnavailable = true;
+            }
           }
         }
         order = await withTx(async (tx) => {
           const current = await orderService.loadForUpdate(tx, orderId);
           if (current.status !== "created") return current;
-          return orderService.transition(tx, {
+          const awaiting = await orderService.transition(tx, {
             order: current, to: "awaiting_transfer", patch: { checkoutUrl }, actor: "system",
           });
+          if (!checkoutUnavailable) return awaiting;
+          return orderService.transition(tx, {
+            order: awaiting,
+            to: "expired",
+            patch: { failureReason: PAYSTACK_CHECKOUT_UNAVAILABLE },
+            actor: "system",
+          });
         });
-        if (checkoutUrl) return;
+        if (checkoutUrl || checkoutUnavailable) return;
       }
 
       if (order.status === "awaiting_transfer" || order.status === "expired") {
@@ -309,7 +320,8 @@ class DepositService {
           const { amountKobo, paidAt, transactionId } = payment;
           if (paidAt > now()) throw new RetryableError("PAYSTACK_PAYMENT_TIME_INVALID");
           const mismatch = amountKobo !== order.ngnAmount;
-          const needsRefund = Boolean(refundActor) || mismatch || paidAt >= expiresAt;
+          const needsRefund = Boolean(refundActor) || mismatch || paidAt >= expiresAt ||
+            order.failureReason === PAYSTACK_CHECKOUT_UNAVAILABLE;
           order = await withTx(async (tx) => {
             const current = await orderService.loadForUpdate(tx, orderId);
             if (current.depositRefundRef || (current.status !== "awaiting_transfer" && current.status !== "expired")) {

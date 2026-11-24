@@ -385,6 +385,13 @@ class AppActivityService {
     if (referenced) throw new NotFoundException("Activity not found");
     const { status, title } = depositProgress(order);
     const fee = order.feeNgn ?? 0n;
+    const lines = [
+      { label: "Amount", value: formatNaira(order.ngnAmount) },
+      { label: "Bank transfer fee", value: formatNaira(fee) },
+    ];
+    if (order.provider !== "paystack" || order.status === "settled") {
+      lines.push({ label: "Added to your cash", value: formatNaira(order.ngnAmount - fee) });
+    }
     const row: ActivityRow = {
       id: `dep_${order.id}`,
       kind: "add_money",
@@ -398,11 +405,7 @@ class AppActivityService {
     };
     return {
       ...this.toItem(row),
-      lines: [
-        { label: "Amount", value: formatNaira(order.ngnAmount) },
-        { label: "Bank transfer fee", value: formatNaira(fee) },
-        { label: "Added to your cash", value: formatNaira(order.ngnAmount - fee) },
-      ],
+      lines,
       timeline: [
         { label: "Transfer started", done: true, at: order.createdAt.toISOString() },
         {

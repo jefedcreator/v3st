@@ -34,6 +34,7 @@ const refund = moneyResult.extend({
   transaction: testResult.extend({ id: positiveInteger, reference: nonempty }),
 });
 const refundLookup = moneyResult.extend({
+  reference: nonempty.optional(),
   id: positiveInteger,
   transaction: positiveInteger,
 });
@@ -52,13 +53,13 @@ export class PaystackHttpError extends ProviderError {
   constructor(
     readonly status: number,
     readonly providerCode?: string,
-    duplicateReference = false,
+    classifiedKind?: "duplicate" | "not_found",
   ) {
-    const kind: ProviderErrorKind =
-      duplicateReference || status === 409 ? "duplicate"
+    const kind: ProviderErrorKind = classifiedKind ?? (
+      status === 409 ? "duplicate"
       : status === 404 ? "not_found"
       : status === 408 || status === 429 || status >= 500 || status < 400 ? "transient"
-      : "rejected";
+      : "rejected");
     super(kind, `PAYSTACK_HTTP_${status}`);
     this.name = "PaystackHttpError";
     Object.setPrototypeOf(this, PaystackHttpError.prototype);
@@ -115,12 +116,20 @@ export function createPaystackClient({ apiKey, fetch: fetchFn = globalThis.fetch
       const providerCode = typeof code === "string" && /^[a-z0-9_]{1,80}$/i.test(code)
         ? code
         : undefined;
-      const message = failure.success ? failure.data.message : undefined;
+      const rawMessage = failure.success ? failure.data.message : undefined;
+      const message = typeof rawMessage === "string" ? rawMessage.trim().toLowerCase() : undefined;
       const duplicateReference =
         providerCode?.toLowerCase() === "duplicate_transaction_reference"
         || providerCode?.toLowerCase() === "duplicate_reference"
-        || (typeof message === "string" && message.trim().toLowerCase() === "duplicate transaction reference");
-      throw new PaystackHttpError(response.status, providerCode, duplicateReference);
+        || message === "duplicate transaction reference"
+        || (path === "/transfer" && message === "please provide a unique reference. reference already exists on a transfer");
+      const missingReference = response.status === 400 && (
+        (path.startsWith("/transfer/verify/") && message === "transfer not found") ||
+        (path.startsWith("/transaction/verify/") &&
+          (message === "transaction reference not found" || message === "transaction not found"))
+      );
+      const kind = duplicateReference ? "duplicate" : missingReference ? "not_found" : undefined;
+      throw new PaystackHttpError(response.status, providerCode, kind);
     }
 
     const envelope = successEnvelope.safeParse(payload);
@@ -167,15 +176,17 @@ export function createPaystackClient({ apiKey, fetch: fetchFn = globalThis.fetch
       });
     },
 
-    async findRefund(reference: string) {
+    async findRefund({ reference, transactionId, amountKobo }: { reference: string; transactionId: bigint; amountKobo: bigint }) {
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(reference)) {
         throw new RangeError("Invalid Paystack refund reference");
       }
-      const query = new URLSearchParams({ reference });
+      const query = new URLSearchParams({ reference, transaction: transactionId.toString(), currency: "NGN" });
       const refunds = await request(`/refund?${query}`, refundLookup.array());
       const [result] = refunds;
       if (!result) return null;
-      if (refunds.length !== 1 || result.reference.toLowerCase() !== reference.toLowerCase()) {
+      if (refunds.length !== 1 ||
+          (result.reference !== undefined && result.reference.toLowerCase() !== reference.toLowerCase()) ||
+          BigInt(result.transaction) !== transactionId || BigInt(result.amount) !== amountKobo) {
         throw new ProviderError("transient", "PAYSTACK_REFUND_LOOKUP_MISMATCH");
       }
       return result;

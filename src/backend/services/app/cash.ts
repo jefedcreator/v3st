@@ -11,6 +11,7 @@ import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
 import { orderService } from "@/backend/services/orders";
 import { PAYSTACK_FX_MAX_AGE_SECONDS, paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
+import { PAYSTACK_CHECKOUT_UNAVAILABLE } from "@/backend/services/ramp/paystack/deposit";
 import { readAnvilUsdNgnFx } from "@/backend/services/ramp/paystack/fx";
 import { ratesService } from "@/backend/services/rates";
 import { scenarioService } from "@/backend/services/scenarios";
@@ -38,7 +39,12 @@ export function depositProgress(order: RampOrder): { status: AppProgress; title:
     case "settled":
       return { status: "completed", title: "Money added" };
     case "expired":
-      return { status: "cancelled", title: "Transfer window closed" };
+      return {
+        status: "cancelled",
+        title: order.failureReason === PAYSTACK_CHECKOUT_UNAVAILABLE
+          ? "Checkout unavailable. Start a new deposit."
+          : "Transfer window closed",
+      };
     case "refunded":
       return { status: "failed", title: "Transfer returned" };
     case "failed":

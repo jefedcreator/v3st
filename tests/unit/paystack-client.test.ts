@@ -26,14 +26,10 @@ describe("Paystack sandbox client", () => {
   it("pins the origin and disables redirects", async () => {
     const { client, fetch } = fixture(payment);
     await expect(client.verifyPayment(reference)).resolves.toEqual(payment);
-    expect(fetch).toHaveBeenCalledWith(
-      `https://api.paystack.co/transaction/verify/${reference}`,
-      expect.objectContaining({
-        method: "GET",
-        redirect: "error",
-        headers: expect.objectContaining({ Authorization: `Bearer ${apiKey}` }),
-      }),
-    );
+    const [url, options] = fetch.mock.calls[0]!;
+    expect(url).toBe(`https://api.paystack.co/transaction/verify/${reference}`);
+    expect(options).toMatchObject({ method: "GET", redirect: "error" });
+    expect(new Headers(options?.headers).get("Authorization")).toBe(`Bearer ${apiKey}`);
   });
 
   it("rejects malformed responses", async () => {
@@ -112,32 +108,37 @@ describe("Paystack sandbox client", () => {
     });
   });
 
-  it("looks up a refund by reference using the documented transaction ID shape", async () => {
-    const refund = { ...payment, status: "processed", id: 2, transaction: 1 };
-    const { client, fetch } = fixture([refund]);
+  const lookup = { reference, transactionId: 1n, amountKobo: 150_000n };
+  const listedRefund = { domain: "test", currency: "NGN", amount: 150_000, status: "processed", id: 2, transaction: 1 };
 
-    await expect(client.findRefund(reference)).resolves.toEqual(refund);
+  it("binds a filtered refund response even when it omits the reference", async () => {
+    const { client, fetch } = fixture([listedRefund]);
+
+    await expect(client.findRefund(lookup)).resolves.toEqual(listedRefund);
     expect(fetch).toHaveBeenCalledWith(
-      `https://api.paystack.co/refund?reference=${reference}`,
+      `https://api.paystack.co/refund?reference=${reference}&transaction=1&currency=NGN`,
       expect.objectContaining({ method: "GET", redirect: "error" }),
     );
   });
 
   it("returns null for an empty refund lookup", async () => {
     const { client } = fixture([]);
-    await expect(client.findRefund(reference)).resolves.toBeNull();
+    await expect(client.findRefund(lookup)).resolves.toBeNull();
   });
 
-  it("rejects live-domain and mismatched refund lookup results", async () => {
-    const refund = { ...payment, status: "processed", id: 2, transaction: 1 };
-    const live = fixture([{ ...refund, domain: "live" }]);
-    const mismatched = fixture([{ ...refund, reference: "different-refund" }]);
-    await expect(live.client.findRefund(reference)).rejects.toMatchObject({
-      code: "PAYSTACK_INVALID_RESPONSE",
-    });
-    await expect(mismatched.client.findRefund(reference)).rejects.toMatchObject({
-      code: "PAYSTACK_REFUND_LOOKUP_MISMATCH",
-    });
+  it.each([{ domain: "live" }, { currency: "USD" }])("rejects refund lookup results outside the test boundary", async (change) => {
+    const { client } = fixture([{ ...listedRefund, ...change }]);
+    await expect(client.findRefund(lookup)).rejects.toMatchObject({ code: "PAYSTACK_INVALID_RESPONSE" });
+  });
+
+  it.each([
+    [{ ...listedRefund, reference: "different-refund" }],
+    [{ ...listedRefund, transaction: 2 }],
+    [{ ...listedRefund, amount: 150_001 }],
+    [listedRefund, { ...listedRefund, id: 3 }],
+  ].map((results) => ({ results })))("rejects ambiguous or mismatched refund lookup results", async ({ results }) => {
+    const { client } = fixture(results);
+    await expect(client.findRefund(lookup)).rejects.toMatchObject({ code: "PAYSTACK_REFUND_LOOKUP_MISMATCH" });
   });
 
   it("retains the payment ID and timestamp for reconciliation", async () => {
@@ -207,6 +208,30 @@ describe("Paystack sandbox client", () => {
     await expect(client.initializePayment({
       email: "fixture@example.test", reference, amountKobo: 150_000n,
     })).rejects.toMatchObject({ kind: "duplicate", status: 400, providerCode: undefined });
+  });
+
+  it("recognizes the documented duplicate transfer message", async () => {
+    const { client, fetch } = fixture(null);
+    fetch.mockResolvedValueOnce(Response.json({
+      status: false, message: "Please provide a unique reference. Reference already exists on a transfer",
+    }, { status: 400 }));
+
+    await expect(client.initiateTransfer({
+      recipient: recipient.recipient_code, reference, amountKobo: 150_000n,
+    })).rejects.toMatchObject({ kind: "duplicate", status: 400 });
+  });
+
+  it("recognizes missing references on verification even with a bad-request status", async () => {
+    const { client, fetch } = fixture(null);
+    fetch.mockResolvedValueOnce(Response.json({
+      status: false, message: "Transaction reference not found",
+    }, { status: 400 }));
+    fetch.mockResolvedValueOnce(Response.json({
+      status: false, message: "Transfer not found",
+    }, { status: 400 }));
+
+    await expect(client.verifyPayment(reference)).rejects.toMatchObject({ kind: "not_found", status: 400 });
+    await expect(client.verifyTransfer(reference)).rejects.toMatchObject({ kind: "not_found", status: 400 });
   });
 
   it("preserves other machine codes separately from the HTTP code", async () => {

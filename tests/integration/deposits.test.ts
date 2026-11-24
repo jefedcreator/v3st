@@ -6,6 +6,7 @@ import type { User } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
 import { controlsService } from "@/backend/services/controls";
+import { appActivityService } from "@/backend/services/app/activity";
 import { appCashService } from "@/backend/services/app/cash";
 import { depositService } from "@/backend/services/deposits";
 import { ledgerService } from "@/backend/services/ledger";
@@ -339,8 +340,8 @@ describe("Paystack test deposits", () => {
       return { reference: input.reference, authorization_url: checkoutUrl };
     });
     const createRefund = vi.fn(async () => undefined);
-    const findRefund = vi.fn(async (_reference: string): Promise<{
-      transaction: number; domain: string; currency: string; status: string; reference: string; amount: number;
+    const findRefund = vi.fn(async (_input: { transactionId: bigint; reference: string; amountKobo: bigint }): Promise<{
+      transaction: number; domain: string; currency: string; status: string; reference?: string; amount: number;
     } | null> => null);
     const legacy = rampRegistry.get("yellowcard");
     const provider = {
@@ -393,6 +394,41 @@ describe("Paystack test deposits", () => {
     expect(synthetic.mint).not.toHaveBeenCalled();
 
     await expect(depositService.progress(retry.deposit.id)).resolves.toBeUndefined();
+    expect(synthetic.mint).not.toHaveBeenCalled();
+  });
+
+  it("expires a lost checkout after an accepted timeout and duplicate, then refunds any payment", async () => {
+    const synthetic = await installSyntheticPaystack();
+    synthetic.initializePayment
+      .mockRejectedValueOnce(new ProviderError("transient", "PAYSTACK_NETWORK_ERROR"))
+      .mockRejectedValueOnce(new ProviderError("duplicate", "PAYSTACK_HTTP_400"));
+    const key = randomUUID();
+    const { deposit } = await synthetic.create(key);
+    expect(deposit.status).toBe("created");
+
+    const retry = await synthetic.create(key);
+    expect(retry.deposit).toMatchObject({ id: deposit.id, status: "expired", collection_instruction: null });
+    const expired = await db.rampOrder.findUniqueOrThrow({ where: { id: deposit.id } });
+    expect(expired).toMatchObject({ checkoutUrl: null, failureReason: "PAYSTACK_CHECKOUT_UNAVAILABLE" });
+    expect(synthetic.initializePayment.mock.calls.map(([input]) => input.reference)).toEqual([
+      expired.providerRef, expired.providerRef,
+    ]);
+    const receipt = await appActivityService.get(ada.id, `dep_${deposit.id}`);
+    expect(receipt).toMatchObject({
+      status: "cancelled", title: "Checkout unavailable. Start a new deposit.",
+    });
+    expect(receipt.lines.map(({ label }) => label)).not.toContain("Added to your cash");
+
+    const replacement = await synthetic.create();
+    expect(replacement.deposit).toMatchObject({ status: "awaiting_transfer" });
+    expect(replacement.deposit.id).not.toBe(deposit.id);
+    expect(synthetic.initializePayment.mock.calls[2]?.[0].reference).not.toBe(expired.providerRef);
+
+    synthetic.verifyPayment.mockResolvedValueOnce(synthetic.payment(expired.providerRef!));
+    await depositService.progress(expired.id);
+    const refund = await db.rampOrder.findUniqueOrThrow({ where: { id: expired.id } });
+    expect(refund.expiresAt!.getTime()).toBeGreaterThan(now().getTime());
+    expect(refund).toMatchObject({ status: "expired", depositRefundRef: `refund-${expired.providerRef}` });
     expect(synthetic.mint).not.toHaveBeenCalled();
   });
 
@@ -449,7 +485,7 @@ describe("Paystack test deposits", () => {
       transaction: String(transactionId), reference: held.depositRefundRef, amountKobo: paidAmount,
     });
     const refund = {
-      transaction: transactionId, reference: held.depositRefundRef!, domain: "test",
+      transaction: transactionId, domain: "test",
       currency: "NGN", status: "processed", amount: Number(paidAmount),
     };
     synthetic.findRefund.mockResolvedValueOnce({ ...refund, transaction: transactionId + 1 });
