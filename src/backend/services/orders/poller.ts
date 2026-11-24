@@ -55,6 +55,7 @@ export async function pollOpenWork(at: Date): Promise<number> {
       OR: [
         { status: { in: ["created", "awaiting_transfer", "received"] } },
         { status: "expired", updatedAt: { gte: watchFrom } },
+        { status: "expired", provider: "paystack", providerMode: "sandbox", depositRefundRef: { not: null } },
       ],
     },
   });

@@ -12,6 +12,21 @@ import { setNow } from "../helpers/time";
 
 useTestDatabase();
 
+it("polls recorded Paystack refunds after the late-payment discovery window closes", async () => {
+  const at = setNow("2026-11-24T10:00:00Z");
+  const old = new Date("2026-10-01T10:00:00Z");
+  const paystack = { provider: "paystack", providerMode: "sandbox", chain: "testnet", status: "expired" } as const;
+  const refund = await makeOrder({ ...paystack, updatedAt: old, depositRefundRef: "refund-recorded" });
+  await makeOrder({ ...paystack, updatedAt: old });
+  await makeOrder({ ...paystack, providerMode: "simulated", updatedAt: old, depositRefundRef: "refund-simulated" });
+  await makeOrder({ status: "expired", updatedAt: old, depositRefundRef: "refund-legacy" });
+  const recentLegacy = await makeOrder({ status: "expired", updatedAt: at });
+
+  expect(await pollOpenWork(at)).toBe(2);
+  const jobs = await db.job.findMany({ where: { kind: "deposit.progress" } });
+  expect(jobs.map((job) => job.subjectId).sort()).toEqual([refund.id, recentLegacy.id].sort());
+});
+
 function makePaidPayout(overrides: Parameters<typeof makeOrder>[0] = {}) {
   return makeOrder({
     provider: "paystack",
