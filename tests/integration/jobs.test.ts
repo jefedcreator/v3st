@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { now } from "@/backend/clock";
 import { jobService } from "@/backend/services/jobs";
 import { scheduler } from "@/backend/services/jobs/schedule";
-import { RetryableError } from "@/backend/services/jobs/types";
+import { PermanentJobError, RetryableError } from "@/backend/services/jobs/types";
 import { db, withTx } from "@/server/db";
 
 import { useTestDatabase } from "../helpers/db";
@@ -31,6 +31,36 @@ it("reclaims a job whose lease expired", async () => {
   const [again] = await jobService.claim("w2", 1, now());
   expect(again?.id).toBe(first?.id);
   expect(again?.attempts).toBe(2);
+});
+
+it("ignores stale completion and failure after the same worker ID reclaims a job", async () => {
+  setNow("2026-11-13T07:00:00Z");
+  const input = { kind: "payout.progress", subjectId: "reclaimed-payout" } as const;
+  await jobService.enqueue(db, input);
+  const [first] = await jobService.claim("worker", 1, now());
+  setNow("2026-11-13T07:02:01Z");
+  const [reclaimed] = await jobService.claim("worker", 1, now());
+  expect(reclaimed?.attempts).toBe(2);
+  const runAt = new Date(now().getTime() + 60_000);
+  await jobService.enqueue(db, { ...input, runAt });
+
+  await jobService.complete(first!, now());
+  await jobService.fail(first!, new PermanentJobError("STALE_FAILURE"), now());
+
+  expect(await db.job.findUniqueOrThrow({ where: { id: first!.id } })).toMatchObject({
+    status: "running",
+    attempts: 2,
+    lockedBy: "worker",
+    lockedUntil: reclaimed!.lockedUntil,
+    rearmAt: runAt,
+  });
+  expect(await db.operationalAlert.count({ where: { kind: "job.dead" } })).toBe(0);
+  await jobService.complete(reclaimed!, now());
+  expect(await db.job.findUniqueOrThrow({ where: { id: first!.id } })).toMatchObject({
+    status: "pending",
+    runAt,
+    rearmAt: null,
+  });
 });
 
 it("re-arms a finished job instead of inserting another row", async () => {

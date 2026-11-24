@@ -20,10 +20,10 @@ async function raiseDeadAlert(job: Job): Promise<void> {
 }
 
 class JobService {
-  async enqueue(client: DbClient, input: JobInput): Promise<void> {
+  async enqueue(client: DbClient, input: JobInput, idleSince?: Date): Promise<boolean> {
     const at = now();
     const runAt = input.runAt ?? at;
-    await client.$executeRawUnsafe(
+    const affected = await client.$executeRawUnsafe(
       `INSERT INTO "jobs" (id, kind, "subjectId", key, payload, status, "runAt", attempts, "maxAttempts", "createdAt", "updatedAt")
        VALUES ($1, $2, $3, $4, $5::jsonb, 'pending', ($6::timestamptz AT TIME ZONE 'UTC'), 0, $7, ($8::timestamptz AT TIME ZONE 'UTC'), ($8::timestamptz AT TIME ZONE 'UTC'))
        ON CONFLICT (key) DO UPDATE SET
@@ -46,7 +46,10 @@ class JobService {
            WHEN "jobs".status = 'running' THEN EXCLUDED."runAt"
            ELSE "jobs"."rearmAt"
          END,
-         "updatedAt" = EXCLUDED."updatedAt"`,
+         "updatedAt" = EXCLUDED."updatedAt"
+       WHERE $9::timestamptz IS NULL OR (
+         "jobs".status = 'done' AND "jobs"."updatedAt" <= ($9::timestamptz AT TIME ZONE 'UTC')
+       )`,
       newCuid(),
       input.kind,
       input.subjectId,
@@ -55,7 +58,9 @@ class JobService {
       runAt,
       MAX_ATTEMPTS,
       at,
+      idleSince ?? null,
     );
+    return affected > 0;
   }
 
   async claim(workerId: string, limit: number, at: Date): Promise<Job[]> {
@@ -99,6 +104,10 @@ class JobService {
           "lastError" = NULL,
           "updatedAt" = (${at}::timestamptz AT TIME ZONE 'UTC')
       WHERE id = ${job.id}
+        AND status = 'running'
+        AND "lockedBy" = ${job.lockedBy}
+        AND "lockedUntil" = (${job.lockedUntil}::timestamptz AT TIME ZONE 'UTC')
+        AND attempts = ${job.attempts}
     `;
   }
 
@@ -132,8 +141,17 @@ class JobService {
           lockedUntil: null,
           updatedAt: at,
         };
-    await db.job.update({ where: { id: job.id }, data });
-    if (dead) {
+    const updated = await db.job.updateMany({
+      where: {
+        id: job.id,
+        status: "running",
+        lockedBy: job.lockedBy,
+        lockedUntil: job.lockedUntil,
+        attempts: job.attempts,
+      },
+      data,
+    });
+    if (updated.count > 0 && dead) {
       await raiseDeadAlert(job);
     }
   }
