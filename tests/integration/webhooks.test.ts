@@ -11,6 +11,7 @@ import { pollOpenWork } from "@/backend/services/orders/poller";
 import { register, reset } from "@/backend/services/ramp";
 import { YellowCardProvider } from "@/backend/services/ramp/yellowcard";
 import { webhookService } from "@/backend/services/webhooks";
+import type * as EnvModule from "@/env";
 import { db } from "@/server/db";
 
 import { useTestDatabase } from "../helpers/db";
@@ -21,7 +22,7 @@ useTestDatabase();
 
 const paystackConfig = vi.hoisted(() => ({ key: undefined as string | undefined }));
 vi.mock("@/env", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/env")>();
+  const actual = await importOriginal<typeof EnvModule>();
   return {
     ...actual,
     env: {
@@ -145,9 +146,8 @@ it("converges Paystack webhook and polling work without rerouting persisted lega
     provider: "yellowcard",
     providerMode: "simulated",
   });
-  expect(await db.webhookEvent.findFirst({ where: { provider: "paystack" } })).toMatchObject({
-    processedAt: expect.any(Date),
-  });
+  const processed = await db.webhookEvent.findFirst({ where: { provider: "paystack" } });
+  expect(processed?.processedAt).toBeInstanceOf(Date);
   expect(await db.ledgerJournal.count()).toBe(0);
 });
 

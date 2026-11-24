@@ -710,12 +710,13 @@ class StrategyService {
     // Re-arm the worker on every non-final exit so a preparatory swap that is still
     // in flight does not stall the parent operation (enqueue dedupes on
     // kind:subjectId and keeps the earliest runAt).
-    const rearm = (): Promise<void> =>
-      jobService.enqueue(db, {
+    const rearm = async (): Promise<void> => {
+      await jobService.enqueue(db, {
         kind: "strategy.progress",
         subjectId: operationId,
         runAt: new Date(now().getTime() + 2_000),
       });
+    };
     const expected = (op.expected ?? {}) as { preparatoryOperationId?: string | null };
     if (expected.preparatoryOperationId) {
       const prep = await db.onchainOperation.findUnique({ where: { id: expected.preparatoryOperationId } });
