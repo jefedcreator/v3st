@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 
+import { anvilUsdNgnFeedSpec, seedAnvilUsdNgnFeed } from "../src/backend/services/onchain/anvil-fx-fixture";
 import { persistNetwork } from "../src/backend/services/onchain/networks";
 import { testnetService, testnetRpcUrl, waitForRpc } from "../src/backend/services/onchain/testnet";
 
@@ -16,7 +17,9 @@ async function main(): Promise<void> {
     { name: "HookFeeReplica", artifact: "HookFeeReplica", args: [] },
     { name: "StockTokenTSTA", artifact: "TestStockToken", args: ["Test Stock A", "TSTA", 1000000000000000000000000n] },
     { name: "StockTokenTSTB", artifact: "TestStockToken", args: ["Test Stock B", "TSTB", 1000000000000000000000000n] },
+    anvilUsdNgnFeedSpec,
   ]);
+  await seedAnvilUsdNgnFeed(manifest);
   await persistNetwork(manifest);
   const { publicClientFor, walletClientFor, relayerAccount, settlementAssetKey, stockAssetKey } = await import(
     "../src/backend/services/onchain/testnet"

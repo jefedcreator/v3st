@@ -42,6 +42,16 @@ export function manifestFor(chainId: number): NetworkManifest {
   return manifest;
 }
 
+export function anvilUsdNgnFeedAddress(): Address {
+  const manifest = manifestFor(TESTNET_CHAIN_ID);
+  if (manifest.chainId !== TESTNET_CHAIN_ID) {
+    throw new TestnetError(`Expected an Anvil FX manifest for chain ${TESTNET_CHAIN_ID}`);
+  }
+  const feed = manifest.contracts.MockUsdNgnFeed;
+  if (!feed) throw new TestnetError("Anvil manifest has no MockUsdNgnFeed; run yarn testnet:deploy");
+  return feed.address;
+}
+
 // The settlement (test USDC) asset key of a network's deployment. Base Sepolia keys
 // use the "basesepolia" namespace: basesepolia:84532:<lowercase address>.
 export function settlementAssetKeyOn(chainId: number): string {
