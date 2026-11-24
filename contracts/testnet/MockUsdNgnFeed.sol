@@ -16,7 +16,7 @@ contract MockUsdNgnFeed {
     uint256 public constant version = 1;
 
     address public immutable owner;
-    uint80 private latestRoundId;
+    uint80 public latestRoundId;
     mapping(uint80 => Observation) private observations;
 
     constructor(uint8 feedDecimals) {

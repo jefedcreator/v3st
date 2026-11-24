@@ -24,6 +24,7 @@
     "test:contracts": "forge test",
     "testnet:start": "tsx --env-file-if-exists=.env scripts/testnet-start.ts",
     "testnet:deploy": "tsx --env-file-if-exists=.env scripts/testnet-deploy.ts",
+    "testnet:fx:refresh": "tsx --env-file-if-exists=.env scripts/testnet-fx-refresh.ts",
     "typecheck": "tsc --noEmit",
     "worker": "tsx --env-file-if-exists=.env src/backend/workers/run.ts",
     "test:e2e": "playwright test",
