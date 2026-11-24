@@ -1,5 +1,5 @@
 import type { ChainTransfer, RampOrder, TradeOrder } from "@/server/prisma";
-import { db, withTx, type Tx } from "@/server/db";
+import { db, lockRows, withTx, type Tx } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
 import { alertService } from "@/backend/services/alerts";
@@ -25,6 +25,10 @@ import { jobService } from "@/backend/services/jobs";
 import { RetryableError } from "@/backend/services/jobs/types";
 import { orderService } from "@/backend/services/orders";
 import { ProviderError } from "@/backend/services/ramp/errors";
+import { PAYSTACK_FX_MAX_AGE_SECONDS, paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
+import { readAnvilUsdNgnFx } from "@/backend/services/ramp/paystack/fx";
+import { isPaystackTestBank } from "@/backend/services/ramp/paystack/payout";
+import { PAYOUT_FEE_KOBO } from "@/backend/services/ramp/fees";
 import { rampRegistry } from "@/backend/services/ramp";
 import { paycrestFundingAddress } from "@/backend/services/ramp/paycrest";
 import type { Chain as RampChain, Quote } from "@/backend/services/ramp/types";
@@ -46,6 +50,7 @@ import {
 } from "@/utils/exceptions";
 import { ngnToUsd, rateToDto } from "@/utils/money";
 
+import { progressPaystackWithdrawal } from "./paystack";
 import { reduceRate, toWithdrawalDto, type WithdrawalDto, type WithdrawalQuoteDto } from "./dto";
 
 export type WithdrawalQuoteBody = { ngn_amount: bigint; stock_id?: string };
@@ -54,7 +59,7 @@ class WithdrawalService {
   async quote(
     userId: string,
     body: WithdrawalQuoteBody,
-    opts?: { chain?: CustomerChain },
+    opts?: { chain?: CustomerChain; paystackCash?: boolean },
   ): Promise<WithdrawalQuoteDto> {
     await controlsService.assertOpen("payouts", "PAYOUTS_PAUSED");
     const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
@@ -68,14 +73,32 @@ class WithdrawalService {
         "BANK_ACCOUNT_REQUIRED",
       );
     }
-    const provider = await rampRegistry.selectForNewOrder("out");
-    const providerQuote = await provider.quote("out", body.ngn_amount);
-    const net = body.ngn_amount - providerQuote.feeNgn;
+    const stockChain = body.stock_id
+      ? (await db.stock.findUnique({ where: { id: body.stock_id } }))?.chain
+      : null;
+    const chain = stockChain ?? opts?.chain ??
+      ((await db.wallet.findFirst({ where: { userId, executionAddress: { not: null } } }))
+        ? "testnet" : policy.defaultChain);
+    const usePaystack = opts?.paystackCash === true && !body.stock_id &&
+      chain === "testnet" && paystackCashEnabled();
+    if (usePaystack && !isPaystackTestBank(bank.bankCode, bank.accountNumber)) {
+      throw new ForbiddenException("A supported test bank account is required", "BANK_ACCOUNT_REQUIRED");
+    }
+    if (usePaystack) await controlsService.assertOpen("provider:paystack", "RAIL_UNAVAILABLE");
+    const fx = usePaystack ? await readAnvilUsdNgnFx(PAYSTACK_FX_MAX_AGE_SECONDS) : null;
+    const provider = usePaystack ? null : await rampRegistry.selectForNewOrder("out");
+    const providerQuote = provider ? await provider.quote("out", body.ngn_amount) : null;
+    const rate = fx?.rate ?? providerQuote?.rate;
+    if (!rate) throw new ServiceUnavailableException("Withdrawal rate is unavailable", "RAIL_UNAVAILABLE");
+    const feeNgn = providerQuote?.feeNgn ?? PAYOUT_FEE_KOBO;
+    const net = body.ngn_amount - feeNgn;
     if (net <= 0n) {
       throw new UnprocessableEntityException("Net amount is zero or negative", "BELOW_MINIMUM");
     }
-    const debitUsdc = ngnToUsd(body.ngn_amount, providerQuote.rate, "ceil");
-    const chain = (body.stock_id ? (await db.stock.findUnique({ where: { id: body.stock_id } }))?.chain : null) ?? opts?.chain ?? ((await db.wallet.findFirst({ where: { userId, executionAddress: { not: null } } })) ? "testnet" : policy.defaultChain);
+    if (usePaystack && net > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new UnprocessableEntityException("Withdrawal amount is outside the supported range", "AMOUNT_OUT_OF_RANGE");
+    }
+    const debitUsdc = ngnToUsd(body.ngn_amount, rate, "ceil");
 
     let stockId: string | null = null;
     let sellQuantity: bigint | null = null;
@@ -103,15 +126,18 @@ class WithdrawalService {
     const quote = await db.withdrawalQuote.create({
       data: {
         userId,
-        provider: provider.id,
-        providerMode: provider.mode,
+        provider: provider?.id ?? "paystack",
+        providerMode: provider?.mode ?? "sandbox",
         ngnAmount: body.ngn_amount,
-        feeNgn: providerQuote.feeNgn,
+        feeNgn,
         netNgn: net,
-        usdAmount: providerQuote.usdAmount,
+        usdAmount: providerQuote?.usdAmount ?? debitUsdc,
         debitUsdc,
-        rateKobo: providerQuote.rate.kobo,
-        rateMicroUsd: providerQuote.rate.microUsd,
+        rateKobo: rate.kobo,
+        rateMicroUsd: rate.microUsd,
+        quoteFeedAddress: fx?.source.feedAddress,
+        quoteRoundId: fx?.source.roundId.toString(),
+        quoteObservedAt: fx?.source.observedAt,
         chain,
         stockId,
         sellQuantity: sellQuantity === null ? null : toDbRaw(sellQuantity),
@@ -161,8 +187,19 @@ class WithdrawalService {
     if (quote.consumedAt) {
       throw new ConflictException("Quote already consumed", "QUOTE_CONSUMED");
     }
-    const provider = rampRegistry.get(quote.provider);
-    if (provider.settlementModel !== "direct_chain") {
+    const paystack = quote.provider === "paystack";
+    if (paystack && (
+      quote.providerMode !== "sandbox" || quote.chain !== "testnet" || quote.stockId ||
+      !quote.quoteFeedAddress || !quote.quoteRoundId || !quote.quoteObservedAt
+    )) {
+      throw new ConflictException("Invalid withdrawal quote", "QUOTE_CHANGED");
+    }
+    if (paystack && !paystackCashEnabled()) {
+      throw new ServiceUnavailableException("The payment sandbox is unavailable.", "RAIL_UNAVAILABLE");
+    }
+    if (paystack) await controlsService.assertOpen("provider:paystack", "RAIL_UNAVAILABLE");
+    const settlementModel = paystack ? "direct_chain" : rampRegistry.get(quote.provider).settlementModel;
+    if (!paystack && settlementModel !== "direct_chain") {
       const available = await capacityService.floatAvailable(quote.provider);
       if (available < quote.usdAmount) {
         await alertService.raise(db, {
@@ -178,7 +215,24 @@ class WithdrawalService {
         );
       }
     }
-    const created = await withTx(async (tx) => {
+    const result = await withTx(async (tx) => {
+      if (paystack) {
+        await lockRows(tx, "users", [userId]);
+        const prior = await tx.rampOrder.findUnique({ where: { idempotencyKey: key } });
+        if (prior) {
+          if (prior.requestHash !== requestHash) {
+            throw new ConflictException("Idempotency key reused with a different quote", "IDEMPOTENCY_KEY_REUSED");
+          }
+          return { order: prior, created: false };
+        }
+        const freshQuote = await tx.withdrawalQuote.findUniqueOrThrow({ where: { id: quote.id } });
+        if (freshQuote.expiresAt <= now()) {
+          throw new ConflictException("Quote expired", "QUOTE_EXPIRED");
+        }
+        if (freshQuote.consumedAt) {
+          throw new ConflictException("Quote already consumed", "QUOTE_CONSUMED");
+        }
+      }
       await complianceService.assertCanTransact(tx, {
         userId,
         direction: "out",
@@ -189,6 +243,19 @@ class WithdrawalService {
       const bank = await tx.bankAccount.findUniqueOrThrow({
         where: { id: quote.bankAccountId },
       });
+      let payoutWallet: string | undefined;
+      if (paystack) {
+        if (bank.status !== "active" || !isPaystackTestBank(bank.bankCode, bank.accountNumber)) {
+          throw new ForbiddenException("A supported test bank account is required", "BANK_ACCOUNT_REQUIRED");
+        }
+        const wallet = await tx.wallet.findUnique({
+          where: { userId_family: { userId, family: "evm" } },
+        });
+        if (!wallet?.executionAddress) {
+          throw new NotFoundException("Execution account not provisioned", "WALLET_NOT_READY");
+        }
+        payoutWallet = wallet.executionAddress;
+      }
       const order = await tx.rampOrder.create({
         data: {
           userId,
@@ -196,7 +263,7 @@ class WithdrawalService {
           direction: "out",
           provider: quote.provider,
           providerMode: quote.providerMode,
-          settlementModel: provider.settlementModel,
+          settlementModel,
           status: "created",
           idempotencyKey: key,
           requestHash,
@@ -210,6 +277,11 @@ class WithdrawalService {
           chain: quote.chain,
           stockId: quote.stockId,
           quoteId: quote.id,
+          paystackPayoutWallet: payoutWallet,
+          quoteFeedAddress: quote.quoteFeedAddress,
+          quoteRoundId: quote.quoteRoundId,
+          quoteObservedAt: quote.quoteObservedAt,
+          expiresAt: paystack ? quote.expiresAt : undefined,
           sourceBankAccountId: bank.id,
           destBankCode: bank.bankCode,
           destBankName: bank.bankName,
@@ -243,9 +315,9 @@ class WithdrawalService {
         data: { consumedAt: now() },
       });
       await jobService.enqueue(tx, { kind: "payout.progress", subjectId: order.id });
-      return order;
+      return { order, created: true };
     });
-    return { withdrawal: await toWithdrawalDto(created), created: true };
+    return { withdrawal: await toWithdrawalDto(result.order), created: result.created };
   }
 
   async createEarningsPayout(
@@ -470,6 +542,16 @@ class WithdrawalService {
   }
 
   async progress(orderId: string): Promise<void> {
+    const order = await db.rampOrder.findUniqueOrThrow({ where: { id: orderId }, select: { provider: true } });
+    if (order.provider === "paystack") {
+      try {
+        await progressPaystackWithdrawal(orderId);
+      } catch (error) {
+        if (error instanceof ProviderError) throw new RetryableError(error.code);
+        throw error;
+      }
+      return;
+    }
     const retry: { code?: string; delayMs?: number } = {};
     await withTx(async (tx) => {
       const order = await orderService.loadForUpdate(tx, orderId);

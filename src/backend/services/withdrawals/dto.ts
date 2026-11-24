@@ -66,11 +66,17 @@ export async function toWithdrawalDto(order: RampOrder): Promise<WithdrawalDto> 
   const returnTransfer = await db.chainTransfer.findUnique({
     where: { key: `return:${order.id}` },
   });
-  const returnStatus: WithdrawalDto["return_status"] = !returnTransfer
+  let returnStatus: WithdrawalDto["return_status"] = !returnTransfer
     ? "none"
     : returnTransfer.status === "confirmed"
       ? "returned"
       : "pending";
+  if (order.provider === "paystack") {
+    if (order.status === "reversed") returnStatus = "returned";
+    else if (order.paystackPayoutStage === "release" || order.paystackPayoutStage === "reversal") {
+      returnStatus = "pending";
+    }
+  }
   return {
     id: order.id,
     kind: order.kind,

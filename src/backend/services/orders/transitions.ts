@@ -26,6 +26,6 @@ export const PAYOUT_TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStat
   refunded: [],
   failed: [],
   settled: [],
-  paid: [],
+  paid: ["reversed"],
   reversed: [],
 };
