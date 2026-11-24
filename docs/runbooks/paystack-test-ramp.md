@@ -14,11 +14,14 @@ The worker can poll Paystack verification endpoints from localhost. Where a test
 
 If quotes stop because the mock observation is stale, run `yarn testnet:fx:refresh` on the existing Anvil deployment. Outstanding orders retain their locked amounts. Disabling new Paystack cash orders leaves existing orders eligible for reconciliation while the test key remains configured.
 
+If Paystack accepts initialization but V3ST receives no checkout link, a duplicate response on retry closes the unpaid order. The receipt directs the tester to start a fresh deposit. A later payment on the original reference goes through the verified refund flow. An ambiguous or rejected payout initiation holds the test funds in escrow. The worker checks the same transfer reference until it can verify an outcome.
+
 ## Base Sepolia
 
-Chainlink's Base Sepolia feed directory has no published USD/NGN or NGN/USD feed. Chainlink CRE lists Base Sepolia as an EVM write target. Enable this path after selecting an FX source and verifying authorized CRE report delivery, source freshness and replay rejection. The mock feed deploys only on chain 31337.
+Base Sepolia remains gated pending a verified USD/NGN source. Chainlink lists an NGN/USD feed on Base mainnet and lists Base Sepolia in the CRE forwarder directory. A CRE rollout requires an approved FX source, tenant access for Base Sepolia, and verification of authorized report delivery, source freshness and replay rejection. The mock feed deploys only on chain 31337.
 
 - [Paystack test fixtures](https://paystack.com/docs/payments/test-payments/)
 - [Paystack test transfer setup](https://paystack.com/docs/v2/disbursements/get-started)
 - [Base Sepolia feed directory](https://reference-data-directory.vercel.app/feeds-ethereum-testnet-sepolia-base-1.json)
-- [Chainlink CRE forwarders](https://docs.chain.link/cre/guides/workflow/using-evm-client/forwarder-directory)
+- [Chainlink NGN/USD feed on Base mainnet](https://data.chain.link/feeds/base/base/ngn-usd)
+- [Chainlink CRE forwarders](https://docs.chain.link/cre/guides/workflow/using-evm-client/forwarder-directory-ts)

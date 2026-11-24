@@ -31,44 +31,50 @@
 
 Task 1 used the plan checklist directly. The focused unit run used a temporary Vitest configuration without PostgreSQL or Anvil setup. It first failed on the missing client import and then passed all 14 synthetic fixture tests. Prisma client generation passed.
 
+The resumption followed this checklist directly. The preceding implementation commits are `95dd2a0` and `57631a9` for FX, `cafbe76` and `4be8083` for deposits, `d2dd6fd` and `99265e1` for withdrawals, and `e35798f`, `542cb5a`, `9ef1aa8`, `5f2e034` and `e8b3fc0` for routing and reconciliation. The earlier red runs for Tasks 2–5 are undocumented.
+
 ### Task 2 — Persist FX quotes from an Anvil feed
 
 **Files:** new `contracts/testnet/MockUsdNgnFeed.sol`, `scripts/testnet-deploy.ts`, `src/backend/services/onchain/manifests.ts`, new `src/backend/services/ramp/paystack/fx.ts`, `prisma/schema.prisma`, new `tests/unit/paystack-fx.test.ts`.
 
-- [ ] Write tests for an 8-decimal rate of 1,500 NGN per USD. Before fees, 150,000 kobo must yield 1,000,000 micro-units. Check that 1,001 micro-units convert to 150 kobo, and reject missing, incomplete, stale, future and nonpositive observations and unexpected decimals.
+- [x] Write tests for an 8-decimal rate of 1,500 NGN per USD. Before fees, 150,000 kobo must yield 1,000,000 micro-units. Check that 1,001 micro-units convert to 150 kobo, and reject missing, incomplete, stale, future and nonpositive observations and unexpected decimals.
 - [ ] Run `yarn test tests/unit/paystack-fx.test.ts` and confirm the missing reader causes failure.
-- [ ] Deploy a configurable mock alongside Anvil fixtures. Read `decimals()` and `latestRoundData()` through viem. Represent NGN/USD as the existing rational `Rate` with `kobo = answer * 100n` and `microUsd = 10n ** BigInt(decimals) * 1_000_000n`. Use existing integer conversion and fee helpers. Persist the feed address, round, observation timestamp, quote expiry and exact rate through order creation so settlement can use the locked amounts.
-- [ ] Run FX tests and typecheck, then commit.
+- [x] Deploy a configurable mock alongside Anvil fixtures. Read `decimals()` and `latestRoundData()` through viem. Represent NGN/USD as the existing rational `Rate` with `kobo = answer * 100n` and `microUsd = 10n ** BigInt(decimals) * 1_000_000n`. Use existing integer conversion and fee helpers. Persist the feed address, round, observation timestamp, quote expiry and exact rate through order creation so settlement can use the locked amounts.
+- [x] Run FX tests and typecheck, then commit.
 
 ### Task 3 — Collect and mint test tokens
 
 **Files:** `src/backend/services/ramp/types.ts`, new `src/backend/services/ramp/paystack/index.ts`, `src/backend/services/deposits/index.ts`, `src/backend/services/deposits/dto.ts`, `src/types/app.ts`, `src/components/app/cash/add-money-dialog.tsx`, `tests/integration/deposits.test.ts`.
 
-- [ ] Add tests proving initialization retries reuse one reference, a checkout return cannot credit an order, and only a verified test-domain payment with matching reference, currency and amount can mint. Cover an expired quote, altered amount, and a worker interruption between chain confirmation and ledger commit.
+- [x] Add tests proving initialization retries reuse one reference, a checkout return cannot credit an order, and only a verified test-domain payment with matching reference, currency and amount can mint. Cover an expired quote, altered amount, and a worker interruption between chain confirmation and ledger commit.
 - [ ] Run `yarn test tests/integration/deposits.test.ts` against the isolated fixture database and confirm the new cases fail.
-- [ ] Persist the collection reference before the first external request. Extend collection instructions with a discriminator for hosted checkout and retain support for pre-existing bank instructions. Accept only the expected HTTPS checkout host.
-- [ ] Verify with Paystack before settlement. Bind managed mint to a deterministic operation ID and the persisted order amount and recipient. Reconcile the matching receipt before crediting the ledger. Persist verified mismatches or late payments for test refund and confirm refund status before closing.
-- [ ] Run deposit tests and typecheck, then commit.
+- [x] Persist the collection reference before the first external request. Extend collection instructions with a discriminator for hosted checkout and retain support for pre-existing bank instructions. Accept only the expected HTTPS checkout host.
+- [x] Verify with Paystack before settlement. Bind managed mint to a deterministic operation ID and the persisted order amount and recipient. Reconcile the matching receipt before crediting the ledger. Persist verified mismatches or late payments for test refund and confirm refund status before closing.
+- [x] Run deposit tests and typecheck, then commit.
 
 ### Task 4 — Escrow and pay out test funds
 
 **Files:** `src/backend/services/ramp/paystack/index.ts`, `src/backend/services/withdrawals/index.ts`, `src/backend/services/treasury/settlement.ts`, `tests/integration/withdrawals.test.ts`.
 
-- [ ] Add tests for reserve and escrow before transfer, transfer timeout followed by successful verification, failure with exactly one release, and post-settlement reversal with exactly one compensating operation.
+- [x] Add tests for reserve and escrow before transfer, transfer timeout followed by successful verification, failure with exactly one release, and post-settlement reversal with exactly one compensating operation.
 - [ ] Run `yarn test tests/integration/withdrawals.test.ts` and confirm the new cases fail.
-- [ ] Use the test settlement rail to move the reserved token amount into escrow. Persist recipient code and transfer reference before payout initiation. Bind the transfer verification to reference, recipient, currency, amount and test domain. Reuse the reference on ambiguous retries and retain escrow until a verified outcome.
-- [ ] On success, move escrow to treasury and finalize the existing ledger reservation. On confirmed failure, release both once. Reconcile later reversals through a durable compensating operation keyed to the original transfer. Use distinct deterministic operation IDs for escrow, treasury transfer and release.
-- [ ] Run withdrawal tests and typecheck, then commit.
+- [x] Use the test settlement rail to move the reserved token amount into escrow. Persist recipient code and transfer reference before payout initiation. Bind the transfer verification to reference, recipient, currency, amount and test domain. Reuse the reference on ambiguous retries and retain escrow until a verified outcome.
+- [x] On success, move escrow to treasury and finalize the existing ledger reservation. On confirmed failure, release both once. Reconcile later reversals through a durable compensating operation keyed to the original transfer. Use distinct deterministic operation IDs for escrow, treasury transfer and release.
+- [x] Run withdrawal tests and typecheck, then commit.
 
 ### Task 5 — Unify webhook and polling reconciliation
 
 **Files:** new `src/app/api/v1/webhooks/paystack/route.ts`, `src/backend/services/webhooks/index.ts`, `src/backend/services/reconciliation/index.ts`, `src/backend/services/ramp/index.ts`, `tests/integration/webhooks.test.ts`, new `docs/runbooks/paystack-test-ramp.md`.
 
-- [ ] Add tests for invalid or missing HMAC, duplicate delivery, two different lifecycle events for the same transfer and simultaneous webhook and polling reconciliation. Verify that persisted legacy orders retain their provider routing.
+- [x] Add tests for invalid or missing HMAC, duplicate delivery, two different lifecycle events for the same transfer and simultaneous webhook and polling reconciliation. Verify that persisted legacy orders retain their provider routing.
 - [ ] Run `yarn test tests/integration/webhooks.test.ts` and confirm the new cases fail.
-- [ ] Use `withMiddleware<null, null, null>` with raw mode. Verify HMAC-SHA512 over exact bytes with length-checked constant-time comparison before parsing. Persist the event and durable reconciliation work before acknowledging it. Use the same verified reconciliation path for webhook hints and polling.
-- [ ] Enable the opt-in provider after the simulated flows pass. Document environment settings, local polling, synthetic fixtures and how to verify both flows with a Paystack test key supplied via local environment.
-- [ ] Run `yarn test`, `yarn test:contracts`, `yarn typecheck` and `yarn lint`. Run the app browser suite against isolated Anvil and PostgreSQL and verify checkout and payout using test credentials when available. Record separately which checks used synthetic responses and which used Paystack test mode, then commit.
+- [x] Use `withMiddleware<null, null, null>` with raw mode. Verify HMAC-SHA512 over exact bytes with length-checked constant-time comparison before parsing. Persist the event and durable reconciliation work before acknowledging it. Use the same verified reconciliation path for webhook hints and polling.
+- [x] Enable the opt-in provider after the simulated flows pass. Document environment settings, local polling, synthetic fixtures and how to verify both flows with a Paystack test key supplied via local environment.
+- [x] Run `yarn test`, `yarn test:contracts`, `yarn typecheck` and `yarn lint`. Run the app browser suite against isolated Anvil and PostgreSQL and verify checkout and payout using test credentials when available. Record separately which checks used synthetic responses and which used Paystack test mode, then commit.
+
+The local verification used Node 24.15.0, Yarn 1.22.22, disposable PostgreSQL databases and separate loopback Anvil chains. The Solidity suite passed all 21 tests. The app build and all 22 Chromium scenarios passed with simulated providers. Paystack cases used injected responses with `domain: "test"`. Hosted checkout and payout against Paystack's endpoints are pending a sandbox key.
+
+The final `yarn test` run passed all 748 tests across 144 files. Typecheck passed. Lint passed with eight warnings using a 4 GiB Node heap. Earlier runs exposed three fixture issues. Tests now keep provider settings from the local `.env` out of their workers, mine between batches of confirmation retries, and use the seeded round's timestamp for the FX integration check.
 
 ### Task 6 — Enable a verified Chainlink source on Base Sepolia
 

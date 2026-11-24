@@ -56,14 +56,16 @@ Every customer response, errors included, passes `findCustomerLeaks` (`src/backe
 | Route | Body | Data |
 | --- | --- | --- |
 | `GET /api/v1/app/cash` | — | `available_kobo`, `on_hold_kobo`, `incoming_kobo`, `as_of` |
-| `POST /api/v1/app/cash/deposits` | `{ amount_kobo }` + idempotency key | deposit with `pay_to` bank details |
+| `POST /api/v1/app/cash/deposits` | `{ amount_kobo }` + idempotency key | deposit with bank instructions or hosted checkout |
 | `GET /api/v1/app/cash/deposits/[id]` | — | deposit progress |
-| `POST /api/v1/app/beta/deposits/[id]/complete` | — (beta) | marks the sim transfer paid |
+| `POST /api/v1/app/beta/deposits/[id]/complete` | — (beta) | marks a simulated bank transfer paid |
 | `GET /api/v1/app/banks` | — | bank list |
 | `GET` / `PUT /api/v1/app/bank-account` | PUT: `{ bank_code, account_number, pin }` (needs a verified identity, the PIN and the documents; the name must match the verified name) | saved account; transfers in come from it and withdrawals go to it |
 | `POST /api/v1/app/withdrawals/preview` | `{ amount_kobo }` | fee + you-receive preview |
 | `POST /api/v1/app/withdrawals` | `{ preview_id, pin }` + idempotency key | withdrawal |
 | `GET /api/v1/app/withdrawals/[id]` | — | withdrawal progress + bank reference |
+
+Bank-transfer deposits use `pay_to`. A Paystack deposit that can accept payment sets `pay_to` to `null` and includes `collection_instruction: { kind: "hosted_checkout", checkout_url }`. After checkout, the receipt reports payment progress while the worker verifies the deposit. Poll the deposit or receipt for settlement.
 
 ### Catalog, holdings, home, orders
 
