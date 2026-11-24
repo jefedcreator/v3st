@@ -69,10 +69,13 @@ describe("Paystack sandbox client", () => {
         email: "fixture@example.test", reference, amount: 150_000, currency: "NGN",
       }) }),
     );
+  });
 
-    fetch.mockResolvedValueOnce(Response.json({
-      status: true, data: { ...checkout, authorization_url: "https://checkout.paystack.com.example.test" },
-    }));
+  it.each([
+    "https://checkout.paystack.com.example.test",
+    "blob:https://checkout.paystack.com/synthetic",
+  ])("rejects invalid checkout URL %s", async (authorization_url) => {
+    const { client } = fixture({ authorization_url, access_code: "synthetic", reference });
     await expect(client.initializePayment({
       email: "fixture@example.test", reference, amountKobo: 150_000n,
     })).rejects.toMatchObject({ code: "PAYSTACK_INVALID_RESPONSE" });
@@ -93,6 +96,54 @@ describe("Paystack sandbox client", () => {
         transaction: reference, reference, amount: 150_000, currency: "NGN",
       }) }),
     );
+  });
+
+  it("maps a message-only refund conflict to a duplicate", async () => {
+    const { client, fetch } = fixture(null);
+    fetch.mockResolvedValueOnce(Response.json({
+      status: false,
+      message: `A refund with reference ${reference} already exists`,
+    }, { status: 409 }));
+
+    await expect(client.createRefund({
+      transaction: "synthetic-payment", reference, amountKobo: 150_000n,
+    })).rejects.toMatchObject({
+      status: 409, kind: "duplicate", code: "PAYSTACK_HTTP_409", providerCode: undefined,
+    });
+  });
+
+  it("looks up a refund by reference using the documented transaction ID shape", async () => {
+    const refund = { ...payment, status: "processed", id: 2, transaction: 1 };
+    const { client, fetch } = fixture([refund]);
+
+    await expect(client.findRefund(reference)).resolves.toEqual(refund);
+    expect(fetch).toHaveBeenCalledWith(
+      `https://api.paystack.co/refund?reference=${reference}`,
+      expect.objectContaining({ method: "GET", redirect: "error" }),
+    );
+  });
+
+  it("returns null for an empty refund lookup", async () => {
+    const { client } = fixture([]);
+    await expect(client.findRefund(reference)).resolves.toBeNull();
+  });
+
+  it("rejects live-domain and mismatched refund lookup results", async () => {
+    const refund = { ...payment, status: "processed", id: 2, transaction: 1 };
+    const live = fixture([{ ...refund, domain: "live" }]);
+    const mismatched = fixture([{ ...refund, reference: "different-refund" }]);
+    await expect(live.client.findRefund(reference)).rejects.toMatchObject({
+      code: "PAYSTACK_INVALID_RESPONSE",
+    });
+    await expect(mismatched.client.findRefund(reference)).rejects.toMatchObject({
+      code: "PAYSTACK_REFUND_LOOKUP_MISMATCH",
+    });
+  });
+
+  it("retains the payment ID and timestamp for reconciliation", async () => {
+    const verified = { ...payment, id: 1, paid_at: "2026-11-24T09:00:00.000Z" };
+    const { client } = fixture(verified);
+    await expect(client.verifyPayment(reference)).resolves.toEqual(verified);
   });
 
   it("creates a recipient and validates the separate initiation and verification shapes", async () => {
@@ -136,6 +187,38 @@ describe("Paystack sandbox client", () => {
       expect(fetch).not.toHaveBeenCalled();
     },
   );
+
+  it.each([200, 400, 422, 503])("uses a duplicate reference code with HTTP %i", async (status) => {
+    const { client, fetch } = fixture(null);
+    fetch.mockResolvedValueOnce(Response.json({
+      status: false, code: "duplicate_transaction_reference", message: "Synthetic provider message",
+    }, { status }));
+    await expect(client.verifyPayment(reference)).rejects.toMatchObject({
+      kind: "duplicate", status, providerCode: "duplicate_transaction_reference",
+      code: `PAYSTACK_HTTP_${status}`,
+    });
+  });
+
+  it("recognizes the documented message when Paystack omits a machine code", async () => {
+    const { client, fetch } = fixture(null);
+    fetch.mockResolvedValueOnce(Response.json({
+      status: false, message: "Duplicate Transaction Reference",
+    }, { status: 400 }));
+    await expect(client.initializePayment({
+      email: "fixture@example.test", reference, amountKobo: 150_000n,
+    })).rejects.toMatchObject({ kind: "duplicate", status: 400, providerCode: undefined });
+  });
+
+  it("preserves other machine codes separately from the HTTP code", async () => {
+    const { client, fetch } = fixture(null);
+    fetch.mockResolvedValueOnce(Response.json({
+      status: false, code: "validation_error", message: "Synthetic provider message",
+    }, { status: 400 }));
+    await expect(client.verifyPayment(reference)).rejects.toMatchObject({
+      kind: "rejected", status: 400, code: "PAYSTACK_HTTP_400",
+      providerCode: "validation_error", message: "PAYSTACK_HTTP_400",
+    });
+  });
 
   it.each([[404, "not_found"], [429, "transient"], [503, "transient"]] as const)(
     "preserves HTTP status %i as a typed %s error",

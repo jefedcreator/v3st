@@ -15,10 +15,15 @@ const moneyResult = testResult.extend({
   status: nonempty,
   reference: nonempty,
 });
+const verifiedPayment = moneyResult.extend({
+  id: positiveInteger.optional(),
+  paid_at: z.string().datetime({ offset: true }).nullish(),
+});
 const initializedPayment = z.object({
   authorization_url: z.string().url().refine((value) => {
     const url = new URL(value);
-    return url.origin === "https://checkout.paystack.com" && !url.username && !url.password;
+    return url.protocol === "https:" && url.origin === "https://checkout.paystack.com"
+      && !url.username && !url.password;
   }),
   access_code: nonempty,
   reference: nonempty,
@@ -28,15 +33,30 @@ const refund = moneyResult.extend({
   id: positiveInteger,
   transaction: testResult.extend({ id: positiveInteger, reference: nonempty }),
 });
+const refundLookup = moneyResult.extend({
+  id: positiveInteger,
+  transaction: positiveInteger,
+});
+const successEnvelope = z.object({ status: z.literal(true), data: z.unknown() });
+const errorEnvelope = z.object({
+  status: z.literal(false),
+  code: z.unknown(),
+  message: z.unknown(),
+});
+
 const recipient = testResult.extend({ recipient_code: nonempty });
 const transfer = moneyResult.extend({ transfer_code: nonempty });
 const verifiedTransfer = transfer.extend({ recipient });
 
 export class PaystackHttpError extends ProviderError {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly providerCode?: string,
+    duplicateReference = false,
+  ) {
     const kind: ProviderErrorKind =
-      status === 404 ? "not_found"
-      : status === 409 ? "duplicate"
+      duplicateReference || status === 409 ? "duplicate"
+      : status === 404 ? "not_found"
       : status === 408 || status === 429 || status >= 500 || status < 400 ? "transient"
       : "rejected";
     super(kind, `PAYSTACK_HTTP_${status}`);
@@ -88,17 +108,27 @@ export function createPaystackClient({ apiKey, fetch: fetchFn = globalThis.fetch
     } catch {
       throw new ProviderError("transient", "PAYSTACK_NETWORK_ERROR");
     }
-    if (!response.ok) throw new PaystackHttpError(response.status);
-
-    let payload: unknown;
-    try {
-      payload = await response.json();
-    } catch {
-      throw new ProviderError("transient", "PAYSTACK_INVALID_RESPONSE");
+    const payload: unknown = await response.json().catch(() => undefined);
+    const failure = errorEnvelope.safeParse(payload);
+    if (!response.ok || failure.success) {
+      const code = failure.success ? failure.data.code : undefined;
+      const providerCode = typeof code === "string" && /^[a-z0-9_]{1,80}$/i.test(code)
+        ? code
+        : undefined;
+      const message = failure.success ? failure.data.message : undefined;
+      const duplicateReference =
+        providerCode?.toLowerCase() === "duplicate_transaction_reference"
+        || providerCode?.toLowerCase() === "duplicate_reference"
+        || (typeof message === "string" && message.trim().toLowerCase() === "duplicate transaction reference");
+      throw new PaystackHttpError(response.status, providerCode, duplicateReference);
     }
-    const parsed = z.object({ status: z.literal(true), data: schema }).safeParse(payload);
-    if (!parsed.success) throw new ProviderError("transient", "PAYSTACK_INVALID_RESPONSE");
-    return parsed.data.data;
+
+    const envelope = successEnvelope.safeParse(payload);
+    if (!envelope.success) throw new ProviderError("transient", "PAYSTACK_INVALID_RESPONSE");
+
+    const data = schema.safeParse(envelope.data.data);
+    if (!data.success) throw new ProviderError("transient", "PAYSTACK_INVALID_RESPONSE");
+    return data.data;
   }
 
   return {
@@ -125,7 +155,7 @@ export function createPaystackClient({ apiKey, fetch: fetchFn = globalThis.fetch
     },
 
     verifyPayment(reference: string) {
-      return request(`/transaction/verify/${referenceSegment(reference)}`, moneyResult);
+      return request(`/transaction/verify/${referenceSegment(reference)}`, verifiedPayment);
     },
 
     async createRefund(input: { transaction: string; reference: string; amountKobo: bigint }) {
@@ -135,6 +165,20 @@ export function createPaystackClient({ apiKey, fetch: fetchFn = globalThis.fetch
         amount: serializeKobo(input.amountKobo),
         currency: "NGN",
       });
+    },
+
+    async findRefund(reference: string) {
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(reference)) {
+        throw new RangeError("Invalid Paystack refund reference");
+      }
+      const query = new URLSearchParams({ reference });
+      const refunds = await request(`/refund?${query}`, refundLookup.array());
+      const [result] = refunds;
+      if (!result) return null;
+      if (refunds.length !== 1 || result.reference.toLowerCase() !== reference.toLowerCase()) {
+        throw new ProviderError("transient", "PAYSTACK_REFUND_LOOKUP_MISMATCH");
+      }
+      return result;
     },
 
     createRecipient(input: { name: string; accountNumber: string; bankCode: string }) {
