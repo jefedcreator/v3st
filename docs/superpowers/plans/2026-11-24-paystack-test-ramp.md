@@ -84,9 +84,9 @@ The original Task 6 (verify a Base Sepolia feed or build a CRE receiver) is supe
 
 **Files:** new `contracts/testnet/NgnUsdFeedMirror.sol`, `contracts/testnet/CashRampVault.sol`, `contracts/test/NgnUsdFeedMirror.t.sol`, `contracts/test/CashRampVault.t.sol`; remove `contracts/testnet/MockUsdNgnFeed.sol` and its test.
 
-- [ ] The mirror is AggregatorV3-compatible: `NGN / USD`, 8 decimals and a pinned source identity. It is relayer-only, with advancing rounds, non-decreasing time, a positive answer, complete rounds and no future timestamps.
-- [ ] The vault issues from its unlocked reserve at the round's floor rate. It opens a redemption only against the token's recorded escrow rail operation and the round's exact ceiling rate, and it settles, cancels or reverses each redemption once. It rejects rounds older than `maxRoundAge` and accepts calls from the operator only.
-- [ ] Forge tests cover every rule above, plus replay with a changed payload, a double claim of one escrow, a low reserve and locked funds that issuance cannot spend.
+- [x] The mirror is AggregatorV3-compatible: `NGN / USD`, 8 decimals and a pinned source identity. It is relayer-only, with advancing rounds, non-decreasing time, a positive answer, complete rounds and no future timestamps.
+- [x] The vault issues from its unlocked reserve at the round's floor rate. It opens a redemption only against the token's recorded escrow rail operation and the round's exact ceiling rate, and it settles, cancels or reverses each redemption once. It rejects rounds older than `maxRoundAge` and accepts calls from the operator only.
+- [x] Forge tests cover every rule above, plus replay with a changed payload, a double claim of one escrow, a low reserve and locked funds that issuance cannot spend.
 
 ### Task 6b — Chainlink source and NGN/USD quotes on any managed chain
 
