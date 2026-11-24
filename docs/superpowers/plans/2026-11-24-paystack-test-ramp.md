@@ -23,11 +23,13 @@
 
 **Files:** `src/env.js`, `.env.example`, `prisma/schema.prisma`, `prisma/migrations/`, `src/backend/integrations/beta-policy.ts`, `src/backend/services/ramp/index.ts`, new `src/backend/services/ramp/paystack/client.ts` and `tests/unit/paystack-client.test.ts`.
 
-- [ ] Write tests using an injected fetch implementation. Assert that a live key fails before fetch, requests use the pinned origin with redirects disabled, malformed responses fail validation, and verified results with a live domain are rejected.
-- [ ] Run `yarn test tests/unit/paystack-client.test.ts` and confirm the missing client causes failure.
-- [ ] Add the provider enum migration and sandbox-only configuration. Implement initialization, payment verification and refund, recipient creation, transfer initiation and transfer verification. Preserve provider HTTP errors as typed errors so workers distinguish ambiguous requests from confirmed outcomes. Reject bigint amounts outside the safe positive integer range before serialization.
-- [ ] Add the provider adapter against the existing RampProvider interface as later tasks complete its methods. Keep selection disabled until Tasks 2–5 pass.
-- [ ] Run the client tests and Prisma generation, then commit the provider boundary.
+- [x] Write tests using an injected fetch implementation. Assert that a live key fails before fetch, requests use the pinned origin with redirects disabled, malformed responses fail validation, and verified results with a live domain are rejected.
+- [x] Run `yarn test tests/unit/paystack-client.test.ts` and confirm the missing client causes failure.
+- [x] Add the provider enum migration and sandbox-only configuration. Implement initialization, payment verification and refund, recipient creation, transfer initiation and transfer verification. Preserve provider HTTP errors as typed errors so workers distinguish ambiguous requests from confirmed outcomes. Reject bigint amounts outside the safe positive integer range before serialization.
+- [x] Keep Paystack selection disabled until Tasks 2–5 pass. Task 3 begins the adapter against the existing RampProvider interface.
+- [x] Run the client tests and Prisma generation, then commit the provider boundary.
+
+Task 1 used the plan checklist directly. The focused unit run used a temporary Vitest configuration without PostgreSQL or Anvil setup. It first failed on the missing client import and then passed all 14 synthetic fixture tests. Prisma client generation passed.
 
 ### Task 2 — Persist FX quotes from an Anvil feed
 

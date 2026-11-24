@@ -15,7 +15,7 @@ import type { Direction, ProviderId, RampProvider } from "./types";
 const rawProviders = new Map<ProviderId, RampProvider>();
 const wrappedProviders = new Map<ProviderId, RampProvider>();
 
-function build(id: ProviderId): RampProvider {
+function build(id: Exclude<ProviderId, "paystack">): RampProvider {
   const modes = integrationModes();
   if (id === "yellowcard" && modes.yellowcard === "sandbox") {
     if (!env.YELLOWCARD_API_KEY || !env.YELLOWCARD_API_SECRET) {
@@ -35,6 +35,9 @@ function build(id: ProviderId): RampProvider {
 }
 
 function getRaw(id: ProviderId): RampProvider {
+  if (id === "paystack") {
+    throw new BetaPolicyError("Paystack ramp is disabled");
+  }
   let p = rawProviders.get(id);
   if (!p) {
     p = build(id);

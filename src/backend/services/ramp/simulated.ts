@@ -53,7 +53,7 @@ function toProviderTx(row: SimRampTx): ProviderTx {
   };
 }
 
-export function createSimulatedRampProvider(id: ProviderId): RampProvider {
+export function createSimulatedRampProvider(id: Exclude<ProviderId, "paystack">): RampProvider {
   const mode: ProviderMode = "simulated";
   const settlementModel: SettlementModel =
     id === "paycrest" ? "direct_chain" : "partner_float";

@@ -41,6 +41,7 @@ enum ProviderMode {
 enum ProviderId {
     yellowcard
     paycrest
+    paystack
 }
 
 enum SettlementModel {

@@ -1,4 +1,4 @@
-import { env } from "@/env";
+import { env, paystackTestKeySchema } from "@/env";
 
 export type ProviderMode = "sandbox" | "simulated";
 
@@ -31,10 +31,18 @@ export const BETA_ALLOWED_MODES: Record<IntegrationId, readonly ProviderMode[]> 
 
 export const YELLOWCARD_SANDBOX_URL = "https://sandbox.api.yellowcard.io/business";
 
+export const PAYSTACK_API_ORIGIN = "https://api.paystack.co";
+
 export class BetaPolicyError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "BetaPolicyError";
+  }
+}
+
+export function assertPaystackTestKey(key: string): void {
+  if (!paystackTestKeySchema.safeParse(key).success) {
+    throw new BetaPolicyError("Paystack requires a server-side test key");
   }
 }
 

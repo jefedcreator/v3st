@@ -35,9 +35,13 @@ export function collectionAccountNumber(key: string): string {
 }
 
 function settleSecondsFor(provider: ProviderId): number {
-  return provider === "yellowcard"
-    ? policy.sim.yellowcard.settleSeconds
-    : policy.sim.paycrest.settleSeconds;
+  switch (provider) {
+    case "yellowcard":
+    case "paycrest":
+      return policy.sim[provider].settleSeconds;
+    case "paystack":
+      throw new Error("Paystack has no simulated ramp");
+  }
 }
 
 export async function applyLazyOutcome(row: SimRampTx): Promise<SimRampTx> {
