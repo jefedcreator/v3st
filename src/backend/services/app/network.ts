@@ -21,6 +21,11 @@ export function customerChain(): CustomerChain {
   return parsed.data;
 }
 
+// The managed networks whose execution accounts and cash ramp the backend operates.
+export function isManagedChain(chain: string | null | undefined): chain is CustomerChain {
+  return chain === "testnet" || chain === "basesepolia";
+}
+
 export function customerChainId(): 31337 | 84532 {
   return customerChain() === "testnet" ? TESTNET_CHAIN_ID : BASE_SEPOLIA_CHAIN_ID;
 }

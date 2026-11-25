@@ -117,5 +117,16 @@ The original Task 6 (verify a Base Sepolia feed or build a CRE receiver) is supe
 
 **Files:** `docs/runbooks/paystack-test-ramp.md`, `docs/api/customer-app.md` (only if the contract changes), this plan.
 
-- [ ] Document the mirror, vault, relay, deploy commands, the verification steps for Base Sepolia and the trust model.
-- [ ] Run `yarn test:contracts`, `yarn test`, `yarn typecheck` and `yarn lint` once. Record which checks ran against synthetic responses and which against live Chainlink reads.
+- [x] Document the mirror, vault, relay, deploy commands, the verification steps for Base Sepolia and the trust model.
+- [x] Run `yarn test:contracts`, `yarn test`, `yarn typecheck` and `yarn lint` once. Record which checks ran against synthetic responses and which against live Chainlink reads.
+
+Tasks 6a–6e followed this checklist natively. Gates ran once, at the end, on Node 24.15.0, Forge and Anvil 1.10.0, a disposable PostgreSQL 14 database ending in `_test`, and the suite's own loopback Anvil.
+
+- `yarn test:contracts` passed all 39 Solidity tests: 8 mirror tests, 14 vault tests and the 17 existing ones. The first run failed one vault test whose 1-kobo "zero issue" case cannot round to zero at ₦1,600 per dollar; it now uses 0 kobo.
+- `yarn typecheck` passed. `yarn lint` reported 0 errors and the same eight warnings as before. Typing the nullable order chain needed a managed-chain type guard.
+- `yarn test` ran 771 tests across 145 files. The first full run failed one new reconciliation test whose fixture created no treasury wallets; after the fix the file passes 5 of 5. The final full run failed one existing simulated-venue test (`trades.test.ts`). That file is flaky before this work too: on commit `219869d` it failed 1 of 13 runs on the same tests. No other test failed.
+- The Vitest global setup needs `APP_STAGE=beta` in the shell environment. Without it, `rpcRequest` rejects every readiness poll and Anvil reports "did not become ready".
+- Synthetic: every Paystack response and every Anvil mirror round in the suite. Unit tests inject the Chainlink source reader's RPC responses, and the suite never reaches Base mainnet (`CHAINLINK_SOURCE_RPC_URL` is blanked and `fetch` is stubbed).
+- Live Chainlink (read-only `eth_call` to the Base mainnet proxy, 2026-11-24/25): the reader verified chain 8453, `NGN / USD` and 8 decimals, and read rounds 6466 (answer 73509) and later. A throwaway Anvil deployed the token, mirror and vault, then relayed live round `36893488147419109725` (answer 73206). The app quote and the vault both priced ₦10,000 at 7,320,600 micro-dollars, with a reserve of 100,000 test dollars.
+- Not run: hosted Paystack checkout and payout with a real `sk_test_` key (none is configured), and `yarn sepolia:ramp:deploy`. The deploy needs the operator's go-ahead, the Base Sepolia relayer key and testnet ETH.
+

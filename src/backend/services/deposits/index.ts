@@ -37,7 +37,7 @@ import { executionAccounts } from "@/backend/services/wallets/execution-accounts
 import { CHAINS, type Chain } from "@/backend/services/wallets/chains";
 import type { Chain as RampChain, RampProvider } from "@/backend/services/ramp/types";
 import { walletService } from "@/backend/services/wallets";
-import { chainIdForLedgerChain, type CustomerChain } from "@/backend/services/app/network";
+import { chainIdForLedgerChain, isManagedChain, type CustomerChain } from "@/backend/services/app/network";
 import { canonicalJson, sha256Hex } from "@/utils";
 import { fromDbRaw } from "@/utils/asset-units";
 import { ConflictException, ForbiddenException, UnprocessableEntityException, ServiceUnavailableException } from "@/utils/exceptions";
@@ -204,6 +204,7 @@ class DepositService {
 
   private async lockPaystackQuote(order: RampOrder, adapter: PaystackDeposits): Promise<RampOrder> {
     try {
+      if (!isManagedChain(order.chain)) throw new RetryableError("PAYSTACK_ORDER_INVALID");
       const chainId = chainIdForLedgerChain(order.chain);
       const quote = await adapter.quote(chainId, order.ngnAmount);
       if (quote.ngnAmount !== order.ngnAmount || quote.usdAmount <= 0n ||
@@ -267,7 +268,7 @@ class DepositService {
           severity: "critical",
           dedupeKey: `paystack.vault_rejected:${order.id}`,
           message: `The cash ramp vault rejected a deposit: ${error.reason}`,
-          context: { orderId: order.id, userId: order.userId, chain: order.chain },
+          context: { orderId: order.id, userId: order.userId, chainId: String(input.chainId) },
         });
       }
       throw error;
@@ -294,9 +295,10 @@ class DepositService {
       if (order.status !== "created" && order.status !== "awaiting_transfer" &&
           order.status !== "expired" && order.status !== "received") return;
       const reference = order.providerRef;
-      if (!MANAGED_CHAINS.includes(order.chain) || order.stockId !== null || !reference) {
+      if (!isManagedChain(order.chain) || order.stockId !== null || !reference) {
         throw new RetryableError("PAYSTACK_ORDER_INVALID");
       }
+      const chain = order.chain;
       const adapter = this.paystackAdapter(rampRegistry.forOrder(order));
 
       if (order.status === "created" && !order.expiresAt) {
@@ -419,7 +421,7 @@ class DepositService {
       // The vault prices the net naira at the round the quote locked and releases
       // exactly the quoted test dollars from its reserve.
       const issued = await this.issuePaystackDeposit(order, {
-        chainId: chainIdForLedgerChain(order.chain),
+        chainId: chainIdForLedgerChain(chain),
         orderId,
         to: depositRecipient,
         netKobo: order.ngnAmount - order.feeNgn,
@@ -435,7 +437,7 @@ class DepositService {
           to: "funded",
           patch: { onchainFundedAt: now() },
           journals: [depositReceivedDirect({
-            orderId, provider: "paystack", userId: current.userId, chain: current.chain, amount: usdAmount,
+            orderId, provider: "paystack", userId: current.userId, chain, amount: usdAmount,
           })],
           actor: "system",
         });

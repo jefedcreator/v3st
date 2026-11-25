@@ -68,7 +68,7 @@ contract CashRampVaultTest is Cheats, TestBase {
 
     function testIssueRejectsStaleMissingAndTinyAmounts() public {
         vm.expectRevert(bytes("zero issue"));
-        vault.issue(keccak256("tiny"), ALICE, 1, ROUND);
+        vault.issue(keccak256("tiny"), ALICE, 0, ROUND);
         vm.expectRevert(bytes("No data present"));
         vault.issue(keccak256("missing"), ALICE, 160_000, ROUND + 1);
         vm.warp(T - 60 + MAX_AGE + 1);

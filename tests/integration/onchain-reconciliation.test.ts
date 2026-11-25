@@ -4,6 +4,7 @@ import { acct } from "@/backend/services/ledger/accounts";
 import { ledgerService } from "@/backend/services/ledger";
 import { cashReserved, depositReceivedDirect } from "@/backend/services/ledger/postings";
 import { orderService } from "@/backend/services/orders";
+import { walletService } from "@/backend/services/wallets";
 import { escrowToVault, issueFromVault, rampKeys } from "@/backend/services/ramp/paystack/vault";
 import { progressPaystackWithdrawal } from "@/backend/services/withdrawals/paystack";
 import { controlsService } from "@/backend/services/controls";
@@ -60,6 +61,8 @@ describe("Paystack vault movements at the Anvil reconciliation cutoff", () => {
     const round = await relayFreshRound();
     const user = await makeUserWithWallets();
     const wallet = await testnetWalletService.ensureExecutionAccount(user.id);
+    // The reconciliation run reads every chain's treasury; the vault replaces none of them.
+    await walletService.ensureTreasuryWallets();
     // N16,000 buys exactly ten test dollars at the synthetic N1,600 round.
     const amount = 10_000_000n;
     const grossKobo = 1_600_000n;

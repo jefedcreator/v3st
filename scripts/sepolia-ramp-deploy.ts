@@ -98,8 +98,8 @@ async function main(): Promise<void> {
 
   const mirror = await deploy("NgnUsdFeedMirror", [BigInt(CHAINLINK_NGN_USD.chainId), CHAINLINK_NGN_USD.proxy, relayer.address]);
   const vault = await deploy("CashRampVault", [token, mirror, relayer.address, BigInt(policy.paystack.fx.vaultMaxRoundAgeSeconds)]);
-  await send("relayed Chainlink round", mirror, feedMirrorAbi as Abi, "relay", [source.roundId, source.answer, source.startedAt, source.updatedAt]);
-  await send("seeded vault reserve", token, settlementTokenAbi as Abi, "managedMint", [rampReserveOperationId(manifest.deploymentId), vault, reserveMicroUsd]);
+  await send("relayed Chainlink round", mirror, feedMirrorAbi, "relay", [source.roundId, source.answer, source.startedAt, source.updatedAt]);
+  await send("seeded vault reserve", token, settlementTokenAbi, "managedMint", [rampReserveOperationId(manifest.deploymentId), vault, reserveMicroUsd]);
 
   const available = await publicClient.readContract({ address: vault, abi: cashRampVaultAbi, functionName: "available" });
   if (available < reserveMicroUsd) throw new Error(`Vault reserve is ${available}, expected at least ${reserveMicroUsd}`);

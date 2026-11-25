@@ -1,7 +1,7 @@
 import type { RampOrder } from "@/server/prisma";
 import { db, withTx } from "@/server/db";
 import { alertService } from "@/backend/services/alerts";
-import { chainIdForLedgerChain } from "@/backend/services/app/network";
+import { chainIdForLedgerChain, isManagedChain } from "@/backend/services/app/network";
 import { controlsService } from "@/backend/services/controls";
 import { txExists } from "@/backend/services/execution/receipts";
 import { PermanentJobError, RetryableError } from "@/backend/services/jobs/types";
@@ -19,8 +19,6 @@ import {
 } from "@/backend/services/ramp/paystack/vault";
 import { RelayerCallRejected } from "@/backend/services/wallets/managed-transfers";
 
-const MANAGED_CHAINS: readonly string[] = ["testnet", "basesepolia"];
-
 // A vault call the contract rejects in simulation signs nothing. Raise it for the
 // operator (a low reserve is topped up; a changed rate needs review) and retry.
 async function alertOnRejection<T>(order: RampOrder, call: () => Promise<T>): Promise<T> {
@@ -33,7 +31,7 @@ async function alertOnRejection<T>(order: RampOrder, call: () => Promise<T>): Pr
         severity: "critical",
         dedupeKey: `paystack.vault_rejected:${order.id}`,
         message: `The cash ramp vault rejected a payout step: ${error.reason}`,
-        context: { orderId: order.id, userId: order.userId, chain: order.chain },
+        context: { orderId: order.id, userId: order.userId, chain: order.chain ?? "" },
       });
     }
     throw error;
@@ -44,12 +42,12 @@ export async function progressPaystackWithdrawal(orderId: string): Promise<void>
   const order = await db.rampOrder.findUniqueOrThrow({ where: { id: orderId } });
   if (
     order.provider !== "paystack" || order.providerMode !== "sandbox" ||
-    !MANAGED_CHAINS.includes(order.chain) || order.kind !== "withdrawal" || order.stockId !== null
+    !isManagedChain(order.chain) || order.kind !== "withdrawal" || order.stockId !== null
   ) {
     throw new PermanentJobError("PAYSTACK_WITHDRAWAL_CONTEXT_MISMATCH");
   }
   if (order.status === "failed" || order.status === "reversed") return;
-  const { chain } = order;
+  const chain = order.chain;
   const chainId = chainIdForLedgerChain(chain);
   const wallet = order.paystackPayoutWallet;
   const amount = order.debitUsdc;

@@ -87,7 +87,7 @@ export async function issueFromVault(input: {
   assertSingleTransfer(receipt, token, vault, input.to, input.microUsd);
   const issued = parseEventLogs({ abi: cashRampVaultAbi, eventName: "Issued", logs: vaultLogs(receipt, vault) });
   const [event] = issued;
-  if (issued.length !== 1 || !event || event.args.operationId !== operationId ||
+  if (issued.length !== 1 || event?.args.operationId !== operationId ||
       event.args.netKobo !== input.netKobo || event.args.roundId !== input.roundId ||
       event.args.microUsd !== input.microUsd) {
     mismatch();
@@ -130,7 +130,7 @@ export async function openVaultRedemption(input: {
   if (receipt.status !== "success") return { status: "failed", txHash: receipt.transactionHash };
   const opened = parseEventLogs({ abi: cashRampVaultAbi, eventName: "RedemptionOpened", logs: vaultLogs(receipt, vault) });
   const [event] = opened;
-  if (opened.length !== 1 || !event || event.args.redemptionId !== redemptionId ||
+  if (opened.length !== 1 || event?.args.redemptionId !== redemptionId ||
       !same(event.args.account, input.account) || event.args.microUsd !== input.microUsd ||
       event.args.grossKobo !== input.grossKobo || event.args.roundId !== input.roundId) {
     mismatch();
@@ -156,7 +156,7 @@ async function closeRedemption(
   } as const)[functionName];
   const events = parseEventLogs({ abi: cashRampVaultAbi, eventName, logs: vaultLogs(receipt, vault) });
   const [event] = events;
-  if (events.length !== 1 || !event || event.args.redemptionId !== redemptionId ||
+  if (events.length !== 1 || event?.args.redemptionId !== redemptionId ||
       !same(event.args.account, input.account) || event.args.microUsd !== input.microUsd) {
     mismatch();
   }
