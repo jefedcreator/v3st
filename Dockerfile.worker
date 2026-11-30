@@ -1,0 +1,17 @@
+FROM node:24.15.0-bookworm-slim
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates openssl \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY package.json yarn.lock ./
+COPY prisma/schema.prisma prisma/
+RUN yarn install --frozen-lockfile --non-interactive --production=false
+
+COPY tsconfig.json ./
+COPY src/ src/
+
+ENV NODE_ENV=production
+USER node
+CMD ["node", "--import", "tsx", "src/backend/workers/run.ts"]

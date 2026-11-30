@@ -29,6 +29,12 @@ can read the execution account's `bytecode.object` from the Forge artifact
 through `BASE_SEPOLIA_EXECUTION_ACCOUNT_BYTECODE`. The worker refreshes the
 reference prices and advances orders. Both input files can stay out of Git.
 
+`vercel.json` runs the existing worker as one Vercel daemon in the production
+environment of the hosted beta. Check the daemon's status after deployment.
+On Hobby, the 1 GiB instance consumes the team's provisioned memory allowance
+while it runs. Vercel suspends the worker when the monthly allowance is used.
+See [Vercel Daemon limits](https://vercel.com/docs/daemons/limits).
+
 Keeper and treasury (Base Sepolia beta): fund the keeper with test ETH and test USDC from the Base Sepolia faucets and set `BASE_SEPOLIA_KEEPER_PRIVATE_KEY` (testnet-only key). The keeper runs every 300 s (`policy.app.keeper.slotSeconds`), one run at a time under the `stocks.align_test_pools` row in `worker_leases` (a crashed run's lease expires after 15 minutes), and trades the labelled test pools to keep stand-in prices aligned with their reference — on testnet, those keeper trades are also what generate most of the Earn fees customers see. Top up the USDC treasury with `yarn sepolia:treasury --micro <amount>` (operator-only, mints into the basesepolia treasury with the relayer's `managedMint`).
 
 Freshness: on Base Sepolia a reference price must be younger than **2 hours** to trade (`referenceUsable`); the trading and display windows are tracked separately, so a stale reference pauses new orders (customers see "Prices are updating") without hiding the last known price.

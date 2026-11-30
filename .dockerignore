@@ -1,0 +1,9 @@
+**
+!Dockerfile.worker
+!package.json
+!yarn.lock
+!tsconfig.json
+!prisma/
+!prisma/schema.prisma
+!src/
+!src/**

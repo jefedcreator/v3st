@@ -18,6 +18,7 @@ export function startWorker(opts: { workerId: string }): {
 } {
   let stopping = false;
   let inFlight: Promise<void>[] = [];
+  let reportedReady = false;
 
   const loop = async (): Promise<void> => {
     while (!stopping) {
@@ -28,6 +29,10 @@ export function startWorker(opts: { workerId: string }): {
           policy.worker.concurrency,
           now(),
         );
+        if (!reportedReady) {
+          console.info("V3ST worker connected and polled for jobs");
+          reportedReady = true;
+        }
         if (jobs.length === 0) {
           await sleep(policy.worker.idlePollMs);
           continue;
