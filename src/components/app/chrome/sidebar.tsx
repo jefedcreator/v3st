@@ -6,9 +6,9 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/utils/cn";
 import { Logo } from "@/components/logo";
 import { Badge } from "@/primitives";
-import { APP_TABS, SETTINGS_ITEM, SIDEBAR_EXTRA, isActive } from "./nav";
+import { APP_TABS, SETTINGS_ITEM, SIDEBAR_EXTRA, SUPPORT_ITEM, isActive, type AppTab } from "./nav";
 
-// The desktop sidebar: the four places, Activity, then Settings at its foot.
+// The desktop sidebar: the four places, Activity, then Settings and Support.
 export function Sidebar() {
   const pathname = usePathname();
   const items = [...APP_TABS, ...SIDEBAR_EXTRA];
@@ -38,17 +38,18 @@ export function Sidebar() {
           );
         })}
       </nav>
-      <SidebarSettings pathname={pathname} />
+      <SidebarUtilityLink item={SETTINGS_ITEM} pathname={pathname} />
+      <SidebarUtilityLink item={SUPPORT_ITEM} pathname={pathname} />
     </div>
   );
 }
 
-function SidebarSettings({ pathname }: { pathname: string }) {
-  const active = isActive(pathname, SETTINGS_ITEM.href);
-  const Icon = SETTINGS_ITEM.icon;
+function SidebarUtilityLink({ item, pathname }: { item: AppTab; pathname: string }) {
+  const active = isActive(pathname, item.href);
+  const Icon = item.icon;
   return (
     <Link
-      href={SETTINGS_ITEM.href}
+      href={item.href}
       aria-current={active ? "page" : undefined}
       className={cn(
         "mt-2 flex min-h-11 items-center gap-3 rounded-full px-3 text-[15px] transition-colors",
@@ -56,7 +57,7 @@ function SidebarSettings({ pathname }: { pathname: string }) {
       )}
     >
       <Icon className={cn("size-5", active && "text-gain")} aria-hidden="true" />
-      {SETTINGS_ITEM.label}
+      {item.label}
     </Link>
   );
 }

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { env } from "@/env";
@@ -36,6 +37,12 @@ export default async function SigninPage({
         next={next}
         signedOut={signedOut}
       />
+      <p className="text-muted-foreground text-sm">
+        Trouble signing in?{" "}
+        <Link href="/support" className="text-gain underline underline-offset-4">
+          Contact support
+        </Link>
+      </p>
     </div>
   );
 }

@@ -1,7 +1,9 @@
 import Link from "next/link";
+import * as React from "react";
 
 import { Logo } from "@/components/logo";
 
+import { BETA_DISCLOSURE } from "./content";
 import { NAV_LINKS } from "./nav-links";
 
 const LEARN_LINKS: readonly { label: string; href: string }[] = [
@@ -31,6 +33,12 @@ export function SiteFooter(): React.JSX.Element {
               <li>
                 <a href="/signin">Sign in</a>
               </li>
+              <li>
+                <Link href="/support">Support</Link>
+              </li>
+              <li>
+                <Link href="/support#faqs">FAQs</Link>
+              </li>
             </ul>
           </nav>
           <nav aria-label="Learn">
@@ -54,11 +62,7 @@ export function SiteFooter(): React.JSX.Element {
             </ul>
           </nav>
         </div>
-        <p className="footer-disclosure">
-          V3ST is in beta. Everything uses test money: no real naira moves and shares have no cash
-          value. Shares track the price of the real company and are not direct ownership. Investing
-          can lose money.
-        </p>
+        <p className="footer-disclosure">{BETA_DISCLOSURE}</p>
         <p className="footer-affiliation">
           Company names and logos identify the companies whose prices the beta shares track and the
           services V3ST is built to work with. V3ST isn&apos;t affiliated with or endorsed by them.

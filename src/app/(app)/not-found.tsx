@@ -1,4 +1,5 @@
 import Link from "next/link";
+import * as React from "react";
 
 import { Button } from "@/primitives";
 
@@ -9,6 +10,9 @@ export default function AppNotFound() {
       <Button variant="outline" asChild>
         <Link href="/home">Home</Link>
       </Button>
+      <Link className="text-gain underline underline-offset-4" href="/support">
+        Contact support
+      </Link>
     </div>
   );
 }
