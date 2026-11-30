@@ -141,6 +141,9 @@ describe("Paystack sandbox bank account", () => {
     vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
     const user = await makeVerifiedUser("ada_tier2");
     expect(await bankAccountService.listBanks()).toContainEqual(bank);
+    expect(bankAccountService.testAccountFor("ADAEZE OBI")).toEqual({
+      bankCode: fixture.bank_code, accountNumber: fixture.account_number,
+    });
     await expect(bankAccountService.add(user.id, fixture)).resolves.toMatchObject({
       ...bank, resolved_name: "ADAEZE OBI",
     });
@@ -168,6 +171,9 @@ describe("Paystack sandbox bank account", () => {
       code: "KYC_REQUIRED",
     });
     const otherPersona = await makeVerifiedUser("tunde_tier1");
+    expect(bankAccountService.testAccountFor("BABATUNDE ADEYEMI")).toEqual({
+      bankCode: "sim-bank-a", accountNumber: "0234567891",
+    });
     await expect(bankAccountService.add(otherPersona.id, fixture)).rejects.toMatchObject({
       code: "NAME_MISMATCH",
     });

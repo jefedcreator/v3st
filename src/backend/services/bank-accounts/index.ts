@@ -6,7 +6,8 @@ import { BETA_PERSONAS } from "@/backend/services/kyc/personas";
 import { ProviderError } from "@/backend/services/ramp/errors";
 import { rampRegistry } from "@/backend/services/ramp";
 import { paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
-import { isPaystackTestBank } from "@/backend/services/ramp/paystack/payout";
+import { isPaystackTestBank, PAYSTACK_TEST_ACCOUNT } from "@/backend/services/ramp/paystack/payout";
+import { SIM_BANK_ACCOUNTS, SIM_BANKS } from "@/backend/services/simulator/ramp";
 import type { BankAccountDto, BankDto } from "@/types/dto";
 import {
   ForbiddenException,
@@ -19,9 +20,10 @@ const BANK_CACHE_MS = 10 * 60 * 1_000;
 let bankCache: { at: number; banks: BankDto[] } | null = null;
 
 const PAYSTACK_TEST_BANK: BankDto = {
-  bank_code: "057",
+  bank_code: PAYSTACK_TEST_ACCOUNT.bankCode,
   bank_name: "Zenith Bank (Paystack test only)",
 };
+const paystackTestAccountName = BETA_PERSONAS.find((persona) => persona.id === "ada_tier2")?.name;
 
 export function maskAccountNumber(accountNumber: string): string {
   return `******${accountNumber.slice(-4)}`;
@@ -48,6 +50,18 @@ class BankAccountService {
     ];
   }
 
+  testAccountFor(verifiedName: string): { bankCode: string; accountNumber: string } | null {
+    if (paystackCashEnabled() && paystackTestAccountName && nameMatches(verifiedName, paystackTestAccountName)) {
+      return PAYSTACK_TEST_ACCOUNT;
+    }
+    if (rampRegistry.get("yellowcard").mode !== "simulated") return null;
+
+    const [bank] = SIM_BANKS;
+    const account = SIM_BANK_ACCOUNTS.find(({ accountName }) => nameMatches(verifiedName, accountName));
+    if (!bank || !account) return null;
+    return { bankCode: bank.code, accountNumber: account.accountNumber };
+  }
+
   private async listProviderBanks(): Promise<BankDto[]> {
     const at = now().getTime();
     if (bankCache && at - bankCache.at < BANK_CACHE_MS) {
@@ -69,13 +83,12 @@ class BankAccountService {
     const isTestAccount = isPaystackTestBank(bank_code, account_number);
     const usePaystack = bank_code === PAYSTACK_TEST_BANK.bank_code && paystackCashEnabled();
     if (isTestAccount || usePaystack) {
-      const resolvedName = BETA_PERSONAS.find((persona) => persona.id === "ada_tier2")?.name;
-      if (!usePaystack || !isTestAccount || !resolvedName) {
+      if (!usePaystack || !isTestAccount || !paystackTestAccountName) {
         throw new NotFoundException("Bank account not found", "ACCOUNT_NOT_FOUND");
       }
       return this.save(userId, input, {
         bankName: PAYSTACK_TEST_BANK.bank_name,
-        resolvedName,
+        resolvedName: paystackTestAccountName,
         provider: "paystack",
         providerMode: "sandbox",
       });

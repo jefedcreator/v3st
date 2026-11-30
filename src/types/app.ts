@@ -147,7 +147,7 @@ export type AppDepositDto = {
   | { pay_to: null; collection_instruction: AppHostedCheckoutDto }
 );
 
-export type AppBankDto = { code: string; name: string };
+export type AppBankDto = { code: string; name: string; test_account_number?: string };
 
 export type AppBankAccountDto = {
   bank_name: string;

@@ -7,8 +7,14 @@ type Client = Pick<ReturnType<typeof createPaystackClient>,
   "createRecipient" | "initiateTransfer" | "verifyTransfer"
 >;
 
+export const PAYSTACK_TEST_ACCOUNT = {
+  bankCode: "057",
+  accountNumber: "1000000001",
+} as const;
+
 export function isPaystackTestBank(bankCode: string | null, accountNumber: string | null): boolean {
-  return bankCode === "057" && accountNumber === "1000000001";
+  return bankCode === PAYSTACK_TEST_ACCOUNT.bankCode &&
+    accountNumber === PAYSTACK_TEST_ACCOUNT.accountNumber;
 }
 
 type Transfer = { reference: string; recipient: string; amountKobo: bigint };

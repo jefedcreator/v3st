@@ -102,8 +102,8 @@ export const readDocuments = cache(
 );
 
 export const readBanks = cache(
-  async (_user: AuthenticatedUser): Promise<AppBankDto[] | null> =>
-    catching<AppBankDto[]>("banks", async () => appCashService.banks()),
+  async (user: AuthenticatedUser): Promise<AppBankDto[] | null> =>
+    catching<AppBankDto[]>("banks", async () => appCashService.banks(user)),
 );
 
 export const readHome = cache(

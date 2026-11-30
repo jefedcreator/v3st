@@ -59,7 +59,7 @@ Every customer response, errors included, passes `findCustomerLeaks` (`src/backe
 | `POST /api/v1/app/cash/deposits` | `{ amount_kobo }` + idempotency key | deposit with bank instructions or hosted checkout |
 | `GET /api/v1/app/cash/deposits/[id]` | — | deposit progress |
 | `POST /api/v1/app/beta/deposits/[id]/complete` | — (beta) | marks a simulated bank transfer paid |
-| `GET /api/v1/app/banks` | — | bank list |
+| `GET /api/v1/app/banks` | — | bank list with an optional `test_account_number` on the bank that matches the verified beta identity |
 | `GET` / `PUT /api/v1/app/bank-account` | PUT: `{ bank_code, account_number, pin }` (needs a verified identity, the PIN and the documents; the name must match the verified name) | saved account; transfers in come from it and withdrawals go to it |
 | `POST /api/v1/app/withdrawals/preview` | `{ amount_kobo }` | fee + you-receive preview |
 | `POST /api/v1/app/withdrawals` | `{ preview_id, pin }` + idempotency key | withdrawal |

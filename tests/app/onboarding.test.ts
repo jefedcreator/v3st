@@ -8,10 +8,12 @@ import { GET as documentGET } from "@/app/api/v1/app/documents/[slug]/route";
 import { POST as agreementsPOST } from "@/app/api/v1/app/agreements/route";
 import { PUT as pinPUT } from "@/app/api/v1/app/security/pin/route";
 import { PUT as bankAccountPUT } from "@/app/api/v1/app/bank-account/route";
+import { GET as banksGET } from "@/app/api/v1/app/banks/route";
 import { CUSTOMER_DOCUMENTS, INVEST_DOCUMENTS, type DocumentSlug } from "@/backend/content/documents";
 import { appOnboardingService } from "@/backend/services/app/onboarding";
 import { withMiddleware } from "@/backend/middleware";
 import { db } from "@/server/db";
+import type { AppBankDto } from "@/types/app";
 
 import { callAppRoute, ORIGIN, signInCustomer } from "../helpers/app";
 import { useTestDatabase } from "../helpers/db";
@@ -92,11 +94,29 @@ describe("customer onboarding, test identities and agreements", () => {
     expect(status.next_step).toBe("bank_account");
     expect(status.steps.every((step) => step.required)).toBe(true);
 
+    const missing = await callAppRoute(bankAccountPUT, {
+      method: "PUT",
+      url: `${ORIGIN}/api/v1/app/bank-account`,
+      cookie,
+      body: { bank_code: "sim-bank-a", account_number: "5555555555", pin: "1357" },
+    });
+    expect(missing.status).toBe(404);
+    expect(missing.json).toMatchObject({ code: "NOT_FOUND", message: "We couldn't find that." });
+
+    const banks = await callAppRoute(banksGET, {
+      method: "GET",
+      url: `${ORIGIN}/api/v1/app/banks`,
+      cookie,
+    });
+    expect(banks.status).toBe(200);
+    const { data } = banks.json as { data: AppBankDto[] };
+    const testBank = data.find(({ test_account_number }) => test_account_number !== undefined);
+    expect(testBank).toMatchObject({ code: "sim-bank-a", test_account_number: "0123456789" });
     const bank = await callAppRoute(bankAccountPUT, {
       method: "PUT",
       url: `${ORIGIN}/api/v1/app/bank-account`,
       cookie,
-      body: { bank_code: "sim-bank-a", account_number: "0123456789", pin: "1357" },
+      body: { bank_code: testBank?.code, account_number: testBank?.test_account_number, pin: "1357" },
     });
     expect(bank.status).toBe(200);
     status = await appOnboardingService.status(userId);

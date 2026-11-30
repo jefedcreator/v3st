@@ -1,7 +1,7 @@
 "use client";
 
 import type { AppBankDto } from "@/types/app";
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/primitives";
+import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/primitives";
 
 import { isValidAccountNumber } from "./bank";
 
@@ -21,10 +21,25 @@ export function BankFields({
   const numberErrorId = `${numberId}-error`;
   const touched = accountNumber.length > 0;
   const numberInvalid = touched && !isValidAccountNumber(accountNumber);
+  const testBank = banks.find((bank) => bank.test_account_number !== undefined);
+  const testAccountNumber = testBank?.test_account_number;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
-        <Label htmlFor="bank-select">Bank</Label>
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor="bank-select">Bank</Label>
+          {testBank && testAccountNumber ? (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="px-0"
+              onClick={() => onChange({ bankCode: testBank.code, accountNumber: testAccountNumber })}
+            >
+              Use test account
+            </Button>
+          ) : null}
+        </div>
         <Select value={bankCode} onValueChange={(code) => onChange({ bankCode: code, accountNumber })}>
           <SelectTrigger id="bank-select">
             <SelectValue placeholder="Choose your bank" />

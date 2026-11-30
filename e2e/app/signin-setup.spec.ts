@@ -45,9 +45,8 @@ test("all four setup steps complete, including Read", async ({ page }) => {
   await page.getByRole("button", { name: "Accept and continue" }).click();
 
   // Bank account.
-  await page.getByRole("combobox", { name: "Bank" }).click();
-  await page.getByRole("option").first().click();
-  await page.getByLabel("Account number").fill("0123456789");
+  await page.getByRole("button", { name: "Use test account" }).click();
+  await expect(page.getByLabel("Account number")).toHaveValue("0123456789");
   await page.getByLabel("Your PIN").fill(PIN);
   await page.getByRole("button", { name: "Continue" }).click();
 

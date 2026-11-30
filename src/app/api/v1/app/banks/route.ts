@@ -3,8 +3,8 @@ import { appCashService } from "@/backend/services/app/cash";
 import { ok } from "@/utils/response";
 
 export const GET = withMiddleware<null, null, null>(
-  async () => {
-    return ok(await appCashService.banks(), "Banks");
+  async (request) => {
+    return ok(await appCashService.banks(request.user!), "Banks");
   },
   [authMiddleware],
   { audience: "customer" },

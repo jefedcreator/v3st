@@ -1,4 +1,4 @@
-import type { RampOrder } from "@/server/prisma";
+import type { RampOrder, User } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
 import { customerReference, toKobo } from "@/backend/services/app/format";
@@ -150,9 +150,17 @@ class AppCashService {
     return this.getDeposit(userId, id);
   }
 
-  async banks(): Promise<AppBankDto[]> {
+  async banks(user?: Pick<User, "kycStatus" | "verifiedName">): Promise<AppBankDto[]> {
     const banks = await bankAccountService.listBanks();
-    return banks.map((bank) => ({ code: bank.bank_code, name: bank.bank_name }));
+    const testAccount = user?.kycStatus === "verified" && user.verifiedName
+      ? bankAccountService.testAccountFor(user.verifiedName)
+      : null;
+    return banks.map(({ bank_code: code, bank_name: name }) => {
+      if (testAccount?.bankCode === code) {
+        return { code, name, test_account_number: testAccount.accountNumber };
+      }
+      return { code, name };
+    });
   }
 
   async bankAccount(userId: string): Promise<AppBankAccountDto | null> {
