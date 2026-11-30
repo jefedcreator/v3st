@@ -1,9 +1,11 @@
 import type { Stock } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
+import { policy } from "@/backend/config/policy";
 import { PUBLIC_TICKERS, STOCK_PROFILES } from "@/backend/content/stock-profiles";
 import type { PublicTickerDto, PublicTickerRow } from "@/types/landing";
 import { WAD } from "@/backend/services/stocks/corporate-actions";
+import { coinbaseNav } from "@/backend/services/stocks/coinbase-nav";
 import { stockHistory, type ChartRange } from "@/backend/services/stocks/history";
 import {
   referenceDisplay,
@@ -165,6 +167,33 @@ class AppCatalogService {
     return Promise.all(
       stocks.map((stock) => this.listItem(stock, watched.has(stock.id), rate, at)),
     );
+  }
+
+  async previewPrices(): Promise<Record<string, { price_kobo: string; price_as_of: string }>> {
+    const [references, { payoutRate }] = await Promise.all([
+      coinbaseNav.read(PUBLIC_TICKERS),
+      ratesService.display(),
+    ]);
+    const at = now().getTime();
+    const maxAge = policy.onchain.reference.displayMaxAgeSeconds * 1_000;
+    const prices: Record<string, { price_kobo: string; price_as_of: string }> = {};
+    for (const reference of references) {
+      const age = at - reference.referenceAsOf.getTime();
+      if (age < 0 || age > maxAge) continue;
+      const sharePrice = sharePriceFromSnapshot(
+        reference.referencePriceMicroUsd,
+        reference.referenceBasis,
+        reference.multiplierWad,
+      );
+      const price = toKobo(sharePrice, payoutRate);
+      if (price > 0n) {
+        prices[reference.ticker] = {
+          price_kobo: price.toString(),
+          price_as_of: reference.referenceAsOf.toISOString(),
+        };
+      }
+    }
+    return prices;
   }
 
   // The landing page's read-only beta ticker: one row per profiled ticker that

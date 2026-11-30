@@ -22,9 +22,8 @@ export class ChainlinkSourcePolicyError extends Error {
   }
 }
 
-// The source chain is read with eth_call only, against the pinned proxy only. No
-// signer or wallet client exists for it, and assertChainIdAllowed still rejects
-// mainnet for every execution path.
+// Read-only clients use this endpoint for the pinned NGN and stock NAV
+// sources. assertChainIdAllowed rejects mainnet for all execution paths.
 export function chainlinkSourceRpcUrl(configured: string | undefined = process.env.CHAINLINK_SOURCE_RPC_URL): string {
   const url = configured && configured.length > 0 ? configured : CHAINLINK_SOURCE_DEFAULT_RPC;
   let parsed: URL;

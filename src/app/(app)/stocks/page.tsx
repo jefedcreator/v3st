@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 
 import { AppError } from "@/components/app/app-error";
 import { StocksPage } from "@/components/app/stocks/stocks-page";
-import { readStocks } from "@/server/app/reads";
+import { readStockPreviewPrices, readStocks } from "@/server/app/reads";
 import { requireCustomer } from "@/server/app/session";
 import { profileOnlyTicker } from "@/server/landing";
+import { formatLagosDateTime } from "@/utils/format";
 
 export const metadata: Metadata = {
   title: "Stocks · V3ST",
@@ -21,8 +22,18 @@ export default async function StocksListPage({
   const user = await requireCustomer("/stocks");
   const stocks = await readStocks(user);
   if (stocks === null) return <AppError />;
+  const prices = stocks.length === 0 ? await readStockPreviewPrices() : null;
   const preview = profileOnlyTicker().rows
-    .map(({ ticker, name, logo_path }) => ({ ticker, name, logo_path }))
+    .map(({ ticker, name, logo_path }) => {
+      const price = prices?.[ticker];
+      return {
+        ticker,
+        name,
+        logo_path,
+        price_kobo: price?.price_kobo ?? null,
+        price_caption: price ? `Reference · ${formatLagosDateTime(price.price_as_of)}` : null,
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
   return <StocksPage q={q} watchlist={watchlist} initial={stocks} preview={preview} />;
 }

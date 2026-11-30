@@ -10,6 +10,7 @@ import { priceCaption, returnText, tradingChip } from "./price-status";
 import { StockMark } from "./stock-mark";
 
 export type StockLabel = Omit<AppStockRefDto, "id">;
+export type StockPreview = StockLabel & { price_kobo: string | null; price_caption: string | null };
 
 const rowClass = "flex min-h-11 items-center gap-3 border-b border-stroke py-3 last:border-b-0";
 
@@ -26,13 +27,17 @@ function StockIdentity({ stock, caption }: { stock: StockLabel; caption?: string
   );
 }
 
-export function StockPreviewRow({ stock }: { stock: StockLabel }) {
+export function StockPreviewRow({ stock }: { stock: StockPreview }) {
   return (
     <div className={rowClass}>
-      <StockIdentity stock={stock} />
+      <StockIdentity stock={stock} caption={stock.price_caption} />
       <span className="text-ink text-[15px] tabular-nums">
-        <span aria-hidden="true">{moneyText(null)}</span>
-        <span className="sr-only">Price unavailable</span>
+        {stock.price_kobo === null ? (
+          <>
+            <span aria-hidden="true">{moneyText(null)}</span>
+            <span className="sr-only">Price unavailable</span>
+          </>
+        ) : moneyText(stock.price_kobo)}
       </span>
     </div>
   );

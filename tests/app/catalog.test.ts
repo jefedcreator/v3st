@@ -5,6 +5,8 @@ import { GET as stockGET } from "@/app/api/v1/app/stocks/[id]/route";
 import { GET as chartGET } from "@/app/api/v1/app/stocks/[id]/chart/route";
 import { PUT as watchPUT, DELETE as watchDELETE } from "@/app/api/v1/app/watchlist/[id]/route";
 import { stockHistory } from "@/backend/services/stocks/history";
+import { appCatalogService } from "@/backend/services/app/catalog";
+import { coinbaseNav } from "@/backend/services/stocks/coinbase-nav";
 import { ratesService } from "@/backend/services/rates";
 import { db } from "@/server/db";
 import type { Stock } from "@/server/prisma";
@@ -54,6 +56,34 @@ async function listStocks(cookie: string, query = ""): Promise<ListItem[]> {
 }
 
 describe("customer catalog", () => {
+  it("shows recent reference prices in naira for the read-only preview", async () => {
+    setNow("2026-11-30T18:00:00Z");
+    const observedAt = new Date("2026-11-30T17:50:00Z");
+    const fixture = {
+      ticker: "AAPL",
+      assetKey: "fixture-reference",
+      referencePriceMicroUsd: 4_000_000n,
+      referenceBasis: "token_nav" as const,
+      referenceAsOf: observedAt,
+      multiplierWad: 2n * 10n ** 18n,
+    };
+    const source = vi.spyOn(coinbaseNav, "read").mockResolvedValue([
+      fixture,
+      { ...fixture, ticker: "NVDA", referenceAsOf: new Date("2026-11-20T18:00:00Z") },
+    ]);
+    try {
+      const { payoutRate } = await ratesService.display();
+      expect(await appCatalogService.previewPrices()).toEqual({
+        AAPL: {
+          price_kobo: ((2_000_000n * payoutRate.kobo) / payoutRate.microUsd).toString(),
+          price_as_of: observedAt.toISOString(),
+        },
+      });
+    } finally {
+      source.mockRestore();
+    }
+  });
+
   it("returns an empty catalog without waiting on rates when the customer network has no listings", async () => {
     const { cookie } = await signInCustomer("empty-catalog@v3st.test");
     await makeCatalogStock({ displayTicker: "TSTA", chain: "basesepolia" });

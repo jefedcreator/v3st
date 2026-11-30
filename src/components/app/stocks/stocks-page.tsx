@@ -7,7 +7,7 @@ import { useNow } from "@/hooks/app/use-now";
 import { useStocksQuery } from "@/hooks/app/use-stocks";
 import { Input, Label } from "@/primitives";
 import { matchesStockSearch } from "@/utils/stock-search";
-import { ListTabs, StockPreviewRow, StockRow, type StockLabel } from "./stock-row";
+import { ListTabs, StockPreviewRow, StockRow, type StockPreview } from "./stock-row";
 
 // The URL keeps the search and the switch, written with replaceState so the
 // page never re-renders on the server for a keystroke (as fluid does).
@@ -29,7 +29,7 @@ export function StocksPage({
   q: string;
   watchlist: boolean;
   initial: AppStockListItemDto[];
-  preview: StockLabel[];
+  preview: StockPreview[];
 }) {
   const now = useNow(60_000);
   const [text, setText] = React.useState(q);

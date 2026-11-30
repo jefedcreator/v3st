@@ -1,6 +1,9 @@
 import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 
+import { now } from "@/backend/clock";
+import { policy } from "@/backend/config/policy";
 import { CUSTOMER_DOCUMENTS } from "@/backend/content/documents";
 import { reportError } from "@/backend/observability";
 import { agreementService } from "@/backend/services/agreements";
@@ -120,6 +123,22 @@ export const readStocks = cache(
   async (user: AuthenticatedUser) =>
     catching<AppStockListItemDto[]>("stocks", async () => appCatalogService.list(user.id, {})),
 );
+
+const stockPreviewPrices = unstable_cache(
+  () => appCatalogService.previewPrices(),
+  ["stock-preview-prices"],
+  { revalidate: 60 },
+);
+
+export const readStockPreviewPrices = cache(async () => {
+  const prices = await catching("stock-preview-prices", stockPreviewPrices);
+  if (prices === null) return null;
+  // The cache can serve its last successful response while revalidating.
+  const cutoff = now().getTime() - policy.onchain.reference.displayMaxAgeSeconds * 1_000;
+  return Object.fromEntries(
+    Object.entries(prices).filter(([, price]) => Date.parse(price.price_as_of) >= cutoff),
+  );
+});
 
 export const readStock = cache(async (user: AuthenticatedUser, id: string) =>
   catchingDetail<AppStockDetailDto>("stock", async () => appCatalogService.get(user.id, id)),
