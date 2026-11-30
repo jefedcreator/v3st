@@ -19,7 +19,7 @@ The customer-facing API for the V3ST app. Every route lives under `src/app/api/v
 - **Unknown is null:** a value the system doesn't know is `null`, never `"0"`. A price older than the 7-day display window, or a holding that has never been priced, has `value_kobo: null`; totals that skip such values report `total_status: "partial"`.
 - **Field names:** snake_case everywhere.
 - **Idempotency:** writes that move money or positions take an `Idempotency-Key` header. A replay with the same key and the same preview returns the stored result (HTTP 200, no PIN check, so a retry never counts as a wrong PIN); the same key with a different preview is refused with `TRY_AGAIN`.
-- **Origin:** cookie-authenticated non-GET requests must come from `NEXT_PUBLIC_APP_URL` (a missing Origin is allowed for non-browser clients). The sign-in and test-token routes reject any other Origin.
+- Sign-in, test-token and cookie-authenticated write requests accept `NEXT_PUBLIC_APP_URL` as the browser origin. When the configured URL is loopback, a browser can also use the request's matching loopback address and port with `Sec-Fetch-Site: same-origin`. Non-browser clients can omit `Origin`.
 - **Live updates:** `GET /api/v1/app/events?after=<seq>` is SSE; frames are `id: <seq>\nevent: changed\ndata: {"areas":[...]}\n\n` with areas `home`, `cash`, `orders`, `holdings`, `earn`, `earnings`, `activity`, `notifications`. Internal event names are never sent.
 
 ### Vocabulary rule

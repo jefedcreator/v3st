@@ -321,9 +321,9 @@ With `formRedirect: { path, successStatus }` set, every response to a url-encode
 
 Requires an `Idempotency-Key` header matching `^[A-Za-z0-9_-]{8,128}$` — missing is `400 IDEMPOTENCY_KEY_REQUIRED`, malformed is `400 BAD_REQUEST`. The key is attached to `request.idempotencyKey`.
 
-### `originMiddleware`
+### `sameOriginMiddleware` and `originMiddleware`
 
-When `authTransport === 'cookie'` and the method is neither GET nor HEAD, the `Origin` header must equal `new URL(env.NEXT_PUBLIC_APP_URL).origin`; otherwise `403 CROSS_ORIGIN`.
+`sameOriginMiddleware` accepts the configured app origin and permits a missing `Origin` for non-browser clients. When the configured app URL is loopback, it also accepts a matching loopback request origin with `Sec-Fetch-Site: same-origin`. `originMiddleware` applies these checks to cookie-authenticated requests with methods other than GET and HEAD. A rejected origin receives `403 CROSS_ORIGIN`.
 
 
 ---

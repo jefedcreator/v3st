@@ -404,22 +404,50 @@ export const operatorMiddleware = async <B, P, Q>(
   return { message: "", statusCode: 200, next: true };
 };
 
-// Customer sign-in and other token-exchange routes: reject any request that
-// carries an Origin header pointing somewhere other than the app itself.
+const LOOPBACK_APP_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function isAllowedAppOrigin(
+  request: Pick<AuthRequest, "headers" | "nextUrl">,
+  origin: string,
+): boolean {
+  const configured = new URL(env.NEXT_PUBLIC_APP_URL);
+  if (origin === configured.origin) return true;
+  if (
+    !LOOPBACK_APP_HOSTS.has(configured.hostname) ||
+    request.headers.get("sec-fetch-site") !== "same-origin"
+  ) {
+    return false;
+  }
+
+  try {
+    const source = new URL(origin);
+    // Next can normalize the request URL to localhost. The Host header keeps
+    // the browser's actual loopback address and port.
+    const host = request.headers.get("host")?.toLowerCase() ?? request.nextUrl.host;
+    return (
+      source.origin === origin &&
+      LOOPBACK_APP_HOSTS.has(source.hostname) &&
+      source.protocol === configured.protocol &&
+      source.protocol === request.nextUrl.protocol &&
+      source.host === host
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Customer token exchanges and cookie writes must come from an app origin.
 export const sameOriginMiddleware = async <B, P, Q>(
   request: AuthRequest<B, P, Q>,
 ): Promise<MiddlewareResponse> => {
   const origin = request.headers.get("origin");
-  if (origin !== null) {
-    const expected = new URL(env.NEXT_PUBLIC_APP_URL).origin;
-    if (origin !== expected) {
-      return {
-        message: "Cross-origin request rejected",
-        statusCode: 403,
-        next: false,
-        code: "CROSS_ORIGIN",
-      };
-    }
+  if (origin !== null && !isAllowedAppOrigin(request, origin)) {
+    return {
+      message: "Cross-origin request rejected",
+      statusCode: 403,
+      next: false,
+      code: "CROSS_ORIGIN",
+    };
   }
   return { message: "", statusCode: 200, next: true };
 };
@@ -432,16 +460,7 @@ export const originMiddleware = async <B, P, Q>(
     request.method !== "GET" &&
     request.method !== "HEAD"
   ) {
-    const expected = new URL(env.NEXT_PUBLIC_APP_URL).origin;
-    const origin = request.headers.get("origin");
-    if (origin !== null && origin !== expected) {
-      return {
-        message: "Cross-origin request rejected",
-        statusCode: 403,
-        next: false,
-        code: "CROSS_ORIGIN",
-      };
-    }
+    return sameOriginMiddleware(request);
   }
   return { message: "", statusCode: 200, next: true };
 };

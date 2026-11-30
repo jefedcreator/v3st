@@ -163,17 +163,58 @@ describe("customer sign-in with Privy email codes", () => {
     expect((res.json as { code: string }).code).toBe("NOT_FOUND");
   });
 
-  it("refuses a cross-origin sign-in", async () => {
-    const tokens = await mintedTokensFor("ada@v3st.test");
-    const res = await callAppRoute(privySignInPOST, {
+  it("signs in and out from the loopback address open in the browser", async () => {
+    const headers = {
+      origin: "http://127.0.0.1:3001",
+      host: "127.0.0.1:3001",
+      "sec-fetch-site": "same-origin",
+    };
+    const minted = await callRoute(betaPrivyTokensPOST, {
       method: "POST",
-      url: `${ORIGIN}/api/v1/app/auth/privy`,
-      body: tokens,
-      headers: { origin: "https://evil.example" },
+      url: "http://localhost:3001/api/v1/app/beta/privy-tokens",
+      body: { email: "loopback@example.com" },
+      headers,
     });
-    expect(res.status).toBe(403);
-    expect((res.json as { code: string }).code).toBe("NOT_ALLOWED");
+    expect(minted.status).toBe(200);
+    const { data: tokens } = minted.json as {
+      data: { access_token: string; identity_token: string };
+    };
+    const signedIn = await callAppRoute(privySignInPOST, {
+      method: "POST",
+      url: "http://localhost:3001/api/v1/app/auth/privy",
+      body: tokens,
+      headers,
+    });
+    expect(signedIn.status).toBe(200);
+    const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
+    const signedOut = await callAppRoute(logoutPOST, {
+      method: "POST",
+      url: "http://localhost:3001/api/v1/app/auth/logout",
+      cookie,
+      headers,
+    });
+    expect(signedOut.status).toBe(200);
   });
+
+  it.each([
+    { origin: "https://evil.example", host: "localhost:3000", site: "cross-site" },
+    { origin: "http://127.0.0.1:3001", host: "127.0.0.1:3000", site: "same-origin" },
+    { origin: "http://127.0.0.1:3000", host: "127.0.0.1:3000", site: "cross-site" },
+    { origin: "http://other.example:3000", host: "other.example:3000", site: "same-origin" },
+  ])(
+    "refuses an untrusted sign-in from $origin to $host with site $site",
+    async ({ origin, host, site }) => {
+      const tokens = await mintedTokensFor("ada@v3st.test");
+      const res = await callAppRoute(privySignInPOST, {
+        method: "POST",
+        url: `${ORIGIN}/api/v1/app/auth/privy`,
+        body: tokens,
+        headers: { origin, host, "sec-fetch-site": site },
+      });
+      expect(res.status).toBe(403);
+      expect(res.json).toMatchObject({ code: "NOT_ALLOWED" });
+    },
+  );
 
   it("records the device and Privy session, reports the session and signs out", async () => {
     const ua =
