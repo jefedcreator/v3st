@@ -268,6 +268,27 @@ test("waitlist result page shows status copy", async ({ page }) => {
   );
 });
 
+test.describe("support without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("the footer opens the public FAQs and the keyboard reveals an answer", async ({ page }) => {
+    await page.goto("/legal/privacy");
+    await page.locator('footer a[href="/support#faqs"]').click();
+    await expect(page).toHaveURL("/support#faqs");
+    await expect(page.getByRole("heading", { name: "How can we help?" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Email support/ })).toHaveAttribute(
+      "href",
+      "mailto:support@interacti.xyz?subject=V3ST%20support",
+    );
+
+    const item = page.locator("#faqs details").first();
+    const answer = item.locator(".faq-answer");
+    await expect(answer).toBeHidden();
+    await item.locator("summary").press("Enter");
+    await expect(answer).toBeVisible();
+  });
+});
+
 test("no naira glyph comes from a fallback font", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
