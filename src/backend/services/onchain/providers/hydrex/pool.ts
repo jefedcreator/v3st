@@ -1,6 +1,8 @@
 import { parseAbi, type Address } from "viem";
 
 import { publicClientOn } from "@/backend/services/onchain/chains";
+import type { NetworkManifest } from "@/backend/services/onchain/manifests";
+import type { Strategy } from "@/server/prisma";
 
 // Read-only surface of a Hydrex (Algebra-style) pool. The shape is verified live once
 // against the deployed pool (see scripts/sepolia-deploy.ts); do not guess another
@@ -23,6 +25,41 @@ export type PoolState = {
   liquidity: bigint;
   tickSpacing: number;
 };
+
+export function hydrexPoolForPair(manifest: NetworkManifest, tokenA: string, tokenB: string): Address | undefined {
+  const settlement = manifest.contracts.TestSettlementToken?.address.toLowerCase();
+  const first = tokenA.toLowerCase();
+  const second = tokenB.toLowerCase();
+  if (first === second || (first !== settlement && second !== settlement)) return undefined;
+  const stock = first === settlement ? second : first;
+  const entry = Object.entries(manifest.contracts).find(([name, contract]) =>
+    name.startsWith("StockToken") && contract.address.toLowerCase() === stock,
+  );
+  return entry ? manifest.external[entry[0].replace(/^StockToken/, "HydrexPool")]?.address : undefined;
+}
+
+export function hydrexStrategyDeployment(
+  manifest: NetworkManifest,
+  strategy: Pick<Strategy, "inputAssets" | "provenance">,
+): { pool: Address; positionManager: Address; inputAssets: [string, string] } | null {
+  const provenance = strategy.provenance;
+  const positionManager = manifest.external.HydrexPositionManager?.address;
+  if (
+    !provenance || typeof provenance !== "object" || Array.isArray(provenance) ||
+    provenance.kind !== "hydrex_nft" || provenance.chainId !== manifest.chainId ||
+    typeof provenance.pool !== "string" || typeof provenance.positionManager !== "string" ||
+    provenance.positionManager.toLowerCase() !== positionManager?.toLowerCase()
+  ) return null;
+  const assets = strategy.inputAssets;
+  if (!Array.isArray(assets) || assets.length !== 2) return null;
+  const [first, second] = assets;
+  if (typeof first !== "string" || typeof second !== "string") return null;
+  const prefix = `basesepolia:${manifest.chainId}:`;
+  if (!first.startsWith(prefix) || !second.startsWith(prefix)) return null;
+  const pool = hydrexPoolForPair(manifest, first.slice(prefix.length), second.slice(prefix.length));
+  if (pool?.toLowerCase() !== provenance.pool.toLowerCase()) return null;
+  return { pool, positionManager, inputAssets: [first, second] };
+}
 
 let poolReaderOverride: typeof readPool | null = null;
 

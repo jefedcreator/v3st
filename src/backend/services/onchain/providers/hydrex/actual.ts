@@ -31,7 +31,7 @@ import { db } from "@/server/db";
 import { fromDbRaw } from "@/utils/asset-units";
 import { UnprocessableEntityException } from "@/utils/exceptions";
 
-import { fullRangeTicks, quoteExactIn, readPoolOn } from "./pool";
+import { fullRangeTicks, hydrexPoolForPair, hydrexStrategyDeployment, quoteExactIn, readPoolOn } from "./pool";
 
 export { __setPoolReaderForTests } from "./pool";
 
@@ -85,18 +85,7 @@ class HydrexActualSpotAdapter implements SpotAdapter {
     const chainId = input.context.chainId;
     const tokenIn = parseAssetKey(input.input.asset).address as Address;
     const tokenOut = parseAssetKey(input.outputAsset).address as Address;
-    const manifest = manifestFor(chainId);
-    const settlement = manifest.contracts.TestSettlementToken?.address.toLowerCase();
-    const inputAddress = tokenIn.toLowerCase();
-    const outputAddress = tokenOut.toLowerCase();
-    const stockAddress = inputAddress === settlement
-      ? outputAddress
-      : outputAddress === settlement ? inputAddress : null;
-    const stock = Object.entries(manifest.contracts).find(
-      ([name, entry]) =>
-        name.startsWith("StockToken") && entry.address.toLowerCase() === stockAddress,
-    );
-    const pool = stock ? manifest.external[stock[0].replace(/^StockToken/, "HydrexPool")]?.address : undefined;
+    const pool = hydrexPoolForPair(manifestFor(chainId), tokenIn, tokenOut);
     if (!pool) {
       throw new UnprocessableEntityException("No Hydrex pool for this asset pair", "STOCK_UNAVAILABLE");
     }
@@ -210,7 +199,9 @@ const MAX_UINT128 = 2n ** 128n - 1n;
 async function positionTokenId(request: StrategyRequest): Promise<bigint> {
   if (!request.positionId) throw new HydrexActualError("Position id required for claim/exit");
   const position = await db.strategyPosition.findUnique({ where: { id: request.positionId } });
-  if (!position?.externalTokenId) throw new HydrexActualError("Position has no Hydrex NFT id");
+  if (position?.userId !== request.userId || position.strategyId !== request.strategyId || !position.externalTokenId) {
+    throw new HydrexActualError("Position has no Hydrex NFT id for this strategy and customer");
+  }
   return fromDbRaw(position.externalTokenId);
 }
 
@@ -241,18 +232,28 @@ function sdkPool(chainId: number, state: Awaited<ReturnType<typeof readPoolOn>>)
   );
 }
 
+async function readStrategyPool(chainId: number, pool: Address, inputAssets: readonly string[]) {
+  const state = await readPoolOn(chainId, pool);
+  const poolAssets = [state.token0, state.token1].map((token) => assetKey("basesepolia", chainId, token));
+  if (!inputAssets.every((asset) => poolAssets.includes(asset))) {
+    throw new HydrexActualError("The Hydrex strategy pool does not trade its declared assets");
+  }
+  return state;
+}
+
 class HydrexActualStrategyAdapter implements StrategyAdapter {
   readonly capabilities = hydrexActualCapabilities;
 
   async quote(input: StrategyRequest): Promise<StrategyQuote> {
     assertActualContext(input.context);
     const chainId = input.context.chainId;
-    const pool = manifestEntry(chainId, "HydrexPoolAAPL");
     const strategy = await db.strategy.findUniqueOrThrow({ where: { id: input.strategyId } });
+    const deployment = hydrexStrategyDeployment(manifestFor(chainId), strategy);
+    if (!deployment) throw new HydrexActualError("No verified pool for this Hydrex strategy");
     const expiresAt = new Date(await onchainExpiryMs(policy.onchain.quoteTtlSeconds, chainId));
     const slippage = BigInt(policy.trading.maxSlippageBps);
     if (input.action === "enter") {
-      const state = await readPoolOn(chainId, pool);
+      const state = await readStrategyPool(chainId, deployment.pool, deployment.inputAssets);
       const { tickLower, tickUpper } = fullRangeTicks(state.tickSpacing);
       const sdkPoolInstance = sdkPool(chainId, state);
       const amountFor = (token: Address): bigint =>
@@ -301,24 +302,24 @@ class HydrexActualStrategyAdapter implements StrategyAdapter {
     }
     if (input.action === "exit") {
       const tokenId = await positionTokenId(input);
-      const positionManager = manifestEntry(chainId, "HydrexPositionManager");
-      const liquidity = await positionLiquidity(chainId, positionManager, tokenId);
-      const state = await readPoolOn(chainId, pool);
+      const liquidity = await positionLiquidity(chainId, deployment.positionManager, tokenId);
+      const state = await readStrategyPool(chainId, deployment.pool, deployment.inputAssets);
       const { tickLower, tickUpper } = fullRangeTicks(state.tickSpacing);
       const sdkPoolInstance = sdkPool(chainId, state);
       const position = new Position({ pool: sdkPoolInstance, liquidity: liquidity.toString(), tickLower, tickUpper });
       const amount0 = BigInt(position.amount0.quotient.toString());
       const amount1 = BigInt(position.amount1.quotient.toString());
-      const minimumOutputs: AssetAmount[] = input.inputs.map((a) => {
-        const token = parseAssetKey(a.asset).address;
-        const amount = token.toLowerCase() === state.token0.toLowerCase() ? amount0 : amount1;
-        return { asset: a.asset, raw: (amount * (10_000n - slippage)) / 10_000n };
+      const minimumOutputs: AssetAmount[] = deployment.inputAssets.map((asset) => {
+        const amount = asset === assetKey("basesepolia", chainId, state.token0) ? amount0 : amount1;
+        return { asset, raw: (amount * (10_000n - slippage)) / 10_000n };
       });
       return {
         id: `hydrex-sq-${randomUUID()}`,
         request: input,
         minimumOutputs,
-        maximumInputs: input.inputs,
+        // The NFT stays in the execution account. DecreaseLiquidity uses the
+        // recorded token ID, with no token transfer or approval to spend.
+        maximumInputs: [],
         userFeeUsdc: 0n,
         expiresAt,
         strategyVersion: strategy.version,
@@ -333,8 +334,10 @@ class HydrexActualStrategyAdapter implements StrategyAdapter {
     assertActualContext(quote.request.context);
     if (quote.expiresAt <= now()) throw new HydrexActualError("Quote expired before prepare");
     const chainId = quote.request.context.chainId;
-    const pool = manifestEntry(chainId, "HydrexPoolAAPL");
-    const positionManager = manifestEntry(chainId, "HydrexPositionManager");
+    const strategy = await db.strategy.findUniqueOrThrow({ where: { id: quote.request.strategyId } });
+    const deployment = hydrexStrategyDeployment(manifestFor(chainId), strategy);
+    if (!deployment) throw new HydrexActualError("No verified pool for this Hydrex strategy");
+    const { pool, positionManager, inputAssets } = deployment;
     const ref = await executionAccounts.find(quote.request.userId, chainId);
     if (!ref) {
       throw new UnprocessableEntityException("Execution account missing for Base Sepolia", "WALLET_NOT_READY");
@@ -346,7 +349,7 @@ class HydrexActualStrategyAdapter implements StrategyAdapter {
     const slippage = BigInt(policy.trading.maxSlippageBps);
     let calls: PreparedCall[];
     if (request.action === "enter") {
-      const state = await readPoolOn(chainId, pool);
+      const state = await readStrategyPool(chainId, pool, inputAssets);
       const { tickLower, tickUpper } = fullRangeTicks(state.tickSpacing);
       const sdkPoolInstance = sdkPool(chainId, state);
       const amountFor = (token: Address): bigint =>
@@ -418,7 +421,7 @@ class HydrexActualStrategyAdapter implements StrategyAdapter {
       const tokenId = await positionTokenId(request);
       const liquidity = await positionLiquidity(chainId, positionManager, tokenId);
       const minimumOf = (asset: string): bigint => quote.minimumOutputs.find((a) => a.asset === asset)?.raw ?? 0n;
-      const state = await readPoolOn(chainId, pool);
+      const state = await readStrategyPool(chainId, pool, inputAssets);
       const amount0Min = minimumOf(assetKey("basesepolia", chainId, state.token0));
       const amount1Min = minimumOf(assetKey("basesepolia", chainId, state.token1));
       calls = [

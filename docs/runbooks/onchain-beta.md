@@ -22,7 +22,8 @@ liquidity, pass `--resume-stock TICKER=0x…` with the unseeded token's address.
 
 For the hosted beta, apply the database migrations and run
 `yarn seed:beta --stocks-only` against its database. This imports the verified
-stock catalog and its initial reference prices. Set `APP_CUSTOMER_CHAIN=basesepolia`
+stock catalog and its initial reference prices. Run `yarn seed:beta --earn-only`
+to register the matching Earn products from that catalog. Set `APP_CUSTOMER_CHAIN=basesepolia`
 and provide the same manifest, RPC and test-only relayer to the app and the
 worker. Vercel can read the manifest from `BASE_SEPOLIA_MANIFEST_JSON`. It
 can read the execution account's `bytecode.object` from the Forge artifact

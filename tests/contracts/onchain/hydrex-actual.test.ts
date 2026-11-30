@@ -176,7 +176,7 @@ beforeEach(async () => {
       name: "Hydrex AAPL/USDC LP (Base Sepolia)",
       version: "1.0.0",
       disclosureVersion: "1.0.0",
-      inputAssets: [],
+      inputAssets: [usdcAsset, stockAsset],
       receiptAsset: "receipt",
       rewardAssets: [],
       separateClaim: true,
@@ -293,6 +293,47 @@ describe("hydrex actual strategy adapter", () => {
     expect(mintParams.tickUpper).toBe(887_220);
   });
 
+  it("quotes and prepares the pool registered for the selected Earn product", async () => {
+    const nvdaAsset = `basesepolia:84532:${NVDA}`;
+    const strategy = await db.strategy.create({
+      data: {
+        providerId: "hydrex",
+        key: "hydrex-nvda-usdc-basesepolia-v2",
+        name: "Hydrex NVIDIA Earn",
+        version: "2.0.0",
+        disclosureVersion: "1.0.0",
+        inputAssets: [usdcAsset, nvdaAsset],
+        receiptAsset: "receipt",
+        rewardAssets: [],
+        maxUsdEquivalent: "1000000000000",
+        provenance: {
+          kind: "hydrex_nft",
+          chainId: 84532,
+          pool: NVDA_POOL,
+          positionManager: PM,
+          stockId: "stock-tNVDA",
+        },
+      },
+    });
+    const pools: Address[] = [];
+    __setPoolReaderForTests(async (_chain, pool) => {
+      pools.push(pool);
+      return { ...poolState, address: NVDA_POOL, token1: NVDA };
+    });
+    try {
+      const request = strategyRequest("enter", { usdc: 5_000n, stock: 4_000n });
+      request.strategyId = strategy.id;
+      request.inputs[1] = { asset: nvdaAsset, raw: 4_000n };
+      const quote = await hydrexActualStrategy.quote(request);
+      const plan = await hydrexActualStrategy.prepare(quote, `op-${randomUUID()}`);
+      expect(quote.maximumInputs.every((input) => input.raw > 0n)).toBe(true);
+      expect(plan.calls.map((call) => call.to.toLowerCase())).toEqual([USDC, NVDA, PM.toLowerCase()]);
+      expect(pools).toEqual([NVDA_POOL, NVDA_POOL]);
+    } finally {
+      __setPoolReaderForTests(async () => poolState);
+    }
+  });
+
   it("claim collects to the execution account for the stored token id", async () => {
     const quote = await hydrexActualStrategy.quote(strategyRequest("claim", { usdc: 0n, stock: 0n }));
     const plan = await hydrexActualStrategy.prepare(quote, `op-${randomUUID()}`);
@@ -305,7 +346,11 @@ describe("hydrex actual strategy adapter", () => {
   });
 
   it("exit decreases all liquidity then collects, with minimums from the quote", async () => {
-    const quote = await hydrexActualStrategy.quote(strategyRequest("exit", { usdc: 1_000_000n, stock: 4_000n }));
+    const request = strategyRequest("exit", { usdc: 0n, stock: 0n });
+    request.inputs = [{ asset: "receipt", raw: 123_456n }];
+    const quote = await hydrexActualStrategy.quote(request);
+    expect(quote.maximumInputs).toEqual([]);
+    expect(quote.minimumOutputs.map((output) => output.asset)).toEqual([usdcAsset, stockAsset]);
     const plan = await hydrexActualStrategy.prepare(quote, `op-${randomUUID()}`);
     const names = plan.calls.map(
       (c) => decodeFunctionData({ abi: hydrexPositionManagerABI, data: c.data }).functionName,

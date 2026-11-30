@@ -449,7 +449,7 @@ class StrategyService {
 
     const request: StrategyRequest = { userId, strategyId, positionId, action, inputs, context };
     const quote = await adapter.quote(request);
-    const expiresAt = new Date(Math.min(quote.expiresAt.getTime(), await onchainExpiryMs(30)));
+    const expiresAt = new Date(Math.min(quote.expiresAt.getTime(), await onchainExpiryMs(30, provChain)));
     const fingerprint =
       quote.planFingerprint ||
       sha256Hex(

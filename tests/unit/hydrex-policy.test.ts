@@ -197,7 +197,7 @@ beforeEach(async () => {
       name: "Hydrex AAPL/USDC LP (Base Sepolia)",
       version: "1.0.0",
       disclosureVersion: "1.0.0",
-      inputAssets: [],
+      inputAssets: [`basesepolia:84532:${USDC}`, `basesepolia:84532:${STOCK}`],
       receiptAsset: "receipt",
       rewardAssets: [],
       separateClaim: true,

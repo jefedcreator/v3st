@@ -2,8 +2,8 @@ import { hydrexPositionManagerABI, hydrexSwapRouterABI } from "@hydrexfi/hydrex-
 import { decodeFunctionData, zeroAddress, type Address } from "viem";
 
 import { policy } from "@/backend/config/policy";
-import type { NetworkManifest } from "@/backend/services/onchain/manifests";
-import { readPoolOn, fullRangeTicks } from "@/backend/services/onchain/providers/hydrex/pool";
+import { manifestFor, type NetworkManifest } from "@/backend/services/onchain/manifests";
+import { readPoolOn, fullRangeTicks, hydrexStrategyDeployment } from "@/backend/services/onchain/providers/hydrex/pool";
 import type { ExecutionPlan, PreparedCall, StrategyPlan } from "@/backend/services/onchain/types";
 import { parseAssetKey } from "@/backend/services/onchain/types";
 import { db } from "@/server/db";
@@ -164,18 +164,12 @@ export async function assertHydrexCall(
 }
 
 async function poolOfPlan(plan: ExecutionPlan | StrategyPlan): Promise<Address> {
-  if (!("expectedInput" in plan)) {
-    const op = await db.onchainOperation.findUnique({ where: { id: plan.operationId } });
-    const quote = op?.expected as { quote?: { request?: { strategyId?: string } } } | null;
-    const strategyId = quote?.quote?.request?.strategyId;
-    if (strategyId) {
-      const strategy = await db.strategy.findUnique({ where: { id: strategyId } });
-      const prov = strategy?.provenance as { kind?: string; pool?: string; positionManager?: string } | null;
-      if (prov?.kind === "hydrex_nft" && typeof prov.pool === "string") return prov.pool as Address;
-    }
-  }
-  const { manifestFor } = await import("@/backend/services/onchain/manifests");
-  const entry = manifestFor(plan.context.chainId).external.HydrexPoolAAPL;
-  if (!entry) throw new ExecutionPlanRejected("No Hydrex pool in the network manifest");
-  return entry.address;
+  if ("expectedInput" in plan) throw new ExecutionPlanRejected("Position manager call requires a strategy plan");
+  const op = await db.onchainOperation.findUnique({ where: { id: plan.operationId } });
+  const expected = op?.expected as { quote?: { request?: { strategyId?: string } } } | null;
+  const strategyId = expected?.quote?.request?.strategyId;
+  const strategy = strategyId ? await db.strategy.findUnique({ where: { id: strategyId } }) : null;
+  const deployment = strategy && hydrexStrategyDeployment(manifestFor(plan.context.chainId), strategy);
+  if (!deployment) throw new ExecutionPlanRejected("No verified pool for the Hydrex strategy");
+  return deployment.pool;
 }
