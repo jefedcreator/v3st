@@ -10,7 +10,8 @@ it("builds profile-only rows with no numbers", () => {
   expect(dto.rows).toHaveLength(8);
   expect(dto.rows.every((r) => r.price_kobo === null && r.line_kobo.length === 0)).toBe(true);
   expect(dto.rows[0]!.logo_path).toBe("/stocks/aapl.svg");
-  expect(dto.rows.at(-1)!.price_is_estimate).toBe(true);
+  // SpaceX has traded on the Nasdaq since June 2026, so no profile is an estimate.
+  expect(dto.rows.some((r) => r.price_is_estimate)).toBe(false);
   expect(dto.as_of).toBeNull();
 });
 

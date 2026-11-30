@@ -73,7 +73,7 @@ The stock directory links to `/stocks/[slug]`. Slugs come from the display names
 
 Stock pages keep the chart range in the URL: `/stocks/apple?range=1M`, one of `1D`, `1W`, `1M`, `3M`, `1Y` and `ALL`. `1D` is the default and is left out. The title, description, canonical URL and share card (`/stocks/[slug]/og?range=1M`) follow the range.
 
-Charts for public companies use real exchange history from Twelve Data (`TWELVE_DATA_API_KEY`), converted to naira at today's display rate, with `source: "market"`. Each range is cached for part of its length, from 15 minutes for `1D` to a day for `ALL`. Without a key, or when the provider fails, charts use V3ST's recorded reference prices with `source: "reference"`. Estimated companies (SpaceX) and test fixtures always use reference prices.
+Charts for public companies use real exchange history from Twelve Data (`TWELVE_DATA_API_KEY`), converted to naira at today's display rate, with `source: "market"`. Each range is cached for part of its length, from 15 minutes for `1D` to a day for `ALL`. Without a key, or when the provider fails, charts use V3ST's recorded reference prices with `source: "reference"`. Companies marked as estimates and test fixtures always use reference prices. SpaceX has traded on the Nasdaq since June 2026 and uses market history.
 
 | Route | Body / query | Data |
 | --- | --- | --- |

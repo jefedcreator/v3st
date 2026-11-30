@@ -82,10 +82,10 @@ describe("public beta ticker", () => {
     expect(row.price_kobo).not.toBeNull();
   });
 
-  it("flags SpaceX as an estimate and nothing else", async () => {
+  it("flags no listed company as an estimate", async () => {
     setNow("2026-11-18T12:00:00Z");
     const rows = (await appCatalogService.publicTicker()).rows;
-    expect(rows.filter((r) => r.price_is_estimate).map((r) => r.ticker)).toEqual(["SPCX"]);
+    expect(rows.filter((r) => r.price_is_estimate).map((r) => r.ticker)).toEqual([]);
   });
 
   it("carries the one-day line as integer strings", async () => {

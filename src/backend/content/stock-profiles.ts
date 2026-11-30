@@ -97,9 +97,9 @@ export const STOCK_PROFILES = assignStockSlugs({
   SPCX: profile(
     "SpaceX",
     "Aerospace",
-    "SpaceX builds rockets and a satellite internet service. It is not listed on a public exchange, so its test price is an estimate.",
+    "SpaceX builds rockets and the Starlink satellite internet service. Its shares have traded on the Nasdaq since June 2026.",
     "/stocks/spcx.svg",
-    true,
+    false,
   ),
   TSTA: profile(
     "Test Stock A",
