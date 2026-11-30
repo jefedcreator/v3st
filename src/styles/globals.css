@@ -454,6 +454,55 @@
   padding-left: 1.25rem;
   list-style: disc;
 }
+.support-email {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-block: 1.5rem 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-heading);
+}
+.support-email span,
+.support-link {
+  color: var(--color-gain);
+  text-decoration: underline;
+}
+.support-email:hover {
+  background: var(--color-surface-raised);
+}
+.support-section {
+  margin-top: 3rem;
+}
+.support-section h2,
+.support-section h3 {
+  color: var(--color-heading);
+}
+.support-section h2 {
+  margin-bottom: 1rem;
+}
+.support-group + .support-group {
+  margin-top: 2rem;
+}
+.support-group h3 {
+  margin-bottom: 0.5rem;
+}
+.support-page .faq-list {
+  gap: 0;
+  padding-left: 0;
+  list-style: none;
+}
+.support-page .faq-answer {
+  color: var(--color-muted-foreground);
+  font-size: 0.9375rem;
+}
+.support-group .support-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
 .legal-version {
   margin-top: 3rem;
   color: var(--color-subtle);
