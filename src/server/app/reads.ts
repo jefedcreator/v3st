@@ -117,8 +117,8 @@ export const readHome = cache(
 );
 
 export const readStocks = cache(
-  async (user: AuthenticatedUser, q: { query?: string; watchlist?: boolean }) =>
-    catching<AppStockListItemDto[]>("stocks", async () => appCatalogService.list(user.id, q)),
+  async (user: AuthenticatedUser) =>
+    catching<AppStockListItemDto[]>("stocks", async () => appCatalogService.list(user.id, {})),
 );
 
 export const readStock = cache(async (user: AuthenticatedUser, id: string) =>

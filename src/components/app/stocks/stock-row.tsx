@@ -3,11 +3,40 @@
 import Link from "next/link";
 import { cn } from "@/utils/cn";
 
-import type { AppStockListItemDto } from "@/types/app";
+import type { AppStockListItemDto, AppStockRefDto } from "@/types/app";
 import { Badge, Tabs, TabsList, TabsTrigger } from "@/primitives";
 import { moneyText } from "@/primitives/money-text";
 import { priceCaption, returnText, tradingChip } from "./price-status";
 import { StockMark } from "./stock-mark";
+
+export type StockLabel = Omit<AppStockRefDto, "id">;
+
+const rowClass = "flex min-h-11 items-center gap-3 border-b border-stroke py-3 last:border-b-0";
+
+function StockIdentity({ stock, caption }: { stock: StockLabel; caption?: string | null }) {
+  return (
+    <>
+      <StockMark logoPath={stock.logo_path} name={stock.name} size={40} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-ink truncate text-[15px]">{stock.name}</span>
+        <span className="text-subtle text-[13px]">{stock.ticker}</span>
+        {caption && <span className="text-subtle text-[13px]">{caption}</span>}
+      </span>
+    </>
+  );
+}
+
+export function StockPreviewRow({ stock }: { stock: StockLabel }) {
+  return (
+    <div className={rowClass}>
+      <StockIdentity stock={stock} />
+      <span className="text-ink text-[15px] tabular-nums">
+        <span aria-hidden="true">{moneyText(null)}</span>
+        <span className="sr-only">Price unavailable</span>
+      </span>
+    </div>
+  );
+}
 
 // One row of the stock list.
 export function StockRow({ stock, now }: { stock: AppStockListItemDto; now: Date }) {
@@ -15,16 +44,9 @@ export function StockRow({ stock, now }: { stock: AppStockListItemDto; now: Date
   return (
     <Link
       href={`/stocks/${stock.id}`}
-      className="flex min-h-11 items-center gap-3 border-b border-stroke py-3 transition-colors last:border-b-0 hover:bg-surface"
+      className={cn(rowClass, "transition-colors hover:bg-surface")}
     >
-      <StockMark logoPath={stock.logo_path} name={stock.name} size={40} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-ink truncate text-[15px]">{stock.name}</span>
-        <span className="text-subtle text-[13px]">{stock.ticker}</span>
-        <span className="text-subtle text-[13px]">
-          {priceCaption(stock.price_status, stock.price_as_of, now)}
-        </span>
-      </span>
+      <StockIdentity stock={stock} caption={priceCaption(stock.price_status, stock.price_as_of, now)} />
       <span className="flex shrink-0 flex-col items-end gap-0.5">
         <span className="text-ink text-[15px] tabular-nums">{moneyText(stock.price_kobo)}</span>
         {stock.change_24h_bps !== null && (

@@ -5,8 +5,9 @@ import * as React from "react";
 import type { AppStockListItemDto } from "@/types/app";
 import { useNow } from "@/hooks/app/use-now";
 import { useStocksQuery } from "@/hooks/app/use-stocks";
-import { Input, Label, Skeleton } from "@/primitives";
-import { ListTabs, StockRow } from "./stock-row";
+import { Input, Label } from "@/primitives";
+import { matchesStockSearch } from "@/utils/stock-search";
+import { ListTabs, StockPreviewRow, StockRow, type StockLabel } from "./stock-row";
 
 // The URL keeps the search and the switch, written with replaceState so the
 // page never re-renders on the server for a keystroke (as fluid does).
@@ -23,32 +24,31 @@ export function StocksPage({
   q,
   watchlist: initialWatchlist,
   initial,
+  preview,
 }: {
   q: string;
   watchlist: boolean;
-  initial?: AppStockListItemDto[];
+  initial: AppStockListItemDto[];
+  preview: StockLabel[];
 }) {
   const now = useNow(60_000);
   const [text, setText] = React.useState(q);
-  const [query, setQuery] = React.useState(q.trim());
   const [watchlist, setWatchlist] = React.useState(initialWatchlist);
-
-  React.useEffect(() => {
-    const timer = setTimeout(() => setQuery(text.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [text]);
+  const query = text.trim();
 
   React.useEffect(() => {
     writeUrl(query, watchlist);
   }, [query, watchlist]);
 
-  // The server's list belongs to the server's search only.
-  const isInitialKey = query === q.trim() && watchlist === initialWatchlist;
-  const { data, isPending, error } = useStocksQuery(
-    { q: query === "" ? undefined : query, watchlist: watchlist || undefined },
-    isInitialKey ? initial : undefined,
+  const { data, error } = useStocksQuery(initial);
+  const unavailable = data.length === 0 && error === null;
+  const stocks = data.filter(
+    (stock) => (!watchlist || stock.on_watchlist) && matchesStockSearch(stock, query),
   );
-  const stocks = data ?? [];
+  const previews = unavailable && !watchlist
+    ? preview.filter((stock) => matchesStockSearch(stock, query))
+    : [];
+  const empty = stocks.length === 0 && previews.length === 0;
 
   return (
     <div className="flex flex-col gap-4 pt-4">
@@ -66,17 +66,12 @@ export function StocksPage({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <ListTabs watchlist={watchlist} onChange={setWatchlist} />
-        <p className="text-subtle text-[13px]">Beta prices in naira</p>
+        <p className="text-subtle text-[13px]">
+          {unavailable ? "Stock trading is unavailable right now." : "Beta prices in naira"}
+        </p>
       </div>
-      <div className="flex flex-col" aria-busy={isPending}>
-        {isPending && (
-          <div className="flex flex-col gap-3" aria-hidden="true">
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-16 w-full" />
-          </div>
-        )}
-        {error !== null && stocks.length === 0 && (
+      <div className="flex flex-col">
+        {error !== null && empty && (
           <p role="status" className="text-loss py-6 text-sm">
             {error.message}
           </p>
@@ -84,12 +79,15 @@ export function StocksPage({
         {stocks.map((stock) => (
           <StockRow key={stock.id} stock={stock} now={now} />
         ))}
-        {!isPending && error === null && stocks.length === 0 && query !== "" && (
+        {previews.map((stock) => (
+          <StockPreviewRow key={stock.ticker} stock={stock} />
+        ))}
+        {error === null && empty && query !== "" && (
           <p className="text-muted-foreground py-6 text-sm">No stocks match &quot;{query}&quot;.</p>
         )}
-        {!isPending && error === null && stocks.length === 0 && query === "" && watchlist && (
+        {error === null && empty && query === "" && watchlist && (
           <p className="text-muted-foreground py-6 text-sm">
-            Your watchlist is empty. Tap the star on a stock to add it.
+            Your watchlist is empty.{!unavailable && " Tap the star on a stock to add it."}
           </p>
         )}
       </div>

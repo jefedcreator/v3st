@@ -16,6 +16,7 @@ import { customerChain } from "@/backend/services/app/network";
 import { displayValue } from "@/backend/services/app/valuation";
 import { NotFoundException } from "@/utils/exceptions";
 import type { Rate } from "@/utils/money";
+import { matchesStockSearch } from "@/utils/stock-search";
 
 import { sharesMicroOf, toKobo } from "./format";
 import type { AppTrading, AppPriceStatus, AppStockRefDto, AppStockListItemDto, AppPositionSummaryDto, AppStockDetailDto, AppChartDto } from "@/types/app";
@@ -129,13 +130,6 @@ class AppCatalogService {
     userId: string,
     q: { query?: string; watchlist?: boolean },
   ): Promise<AppStockListItemDto[]> {
-    const at = now();
-    let rate: Rate | null = null;
-    try {
-      rate = (await ratesService.display()).payoutRate;
-    } catch {
-      rate = null;
-    }
     const rows = await db.stock.findMany({
       where: {
         chain: customerChain(),
@@ -144,28 +138,30 @@ class AppCatalogService {
         displayTicker: { in: Object.keys(STOCK_PROFILES) },
       },
     });
+    if (rows.length === 0) return [];
+
+    const watched = new Set(
+      (await db.watchlistEntry.findMany({ where: { userId }, select: { stockId: true } }))
+        .map((entry) => entry.stockId),
+    );
     let stocks = rows.filter((stock) => this.inCatalog(stock));
-    if (q.watchlist) {
-      const watched = await db.watchlistEntry.findMany({ where: { userId } });
-      const ids = new Set(watched.map((entry) => entry.stockId));
-      stocks = stocks.filter((stock) => ids.has(stock.id));
-    }
-    if (q.query) {
-      const needle = q.query.toLowerCase();
-      stocks = stocks.filter((stock) => {
-        const ticker = (stock.displayTicker ?? stock.symbol).toLowerCase();
-        const name = (profileOf(stock)?.name ?? stock.name).toLowerCase();
-        return ticker.startsWith(needle) || name.includes(needle);
-      });
+    if (q.watchlist) stocks = stocks.filter((stock) => watched.has(stock.id));
+    const query = q.query;
+    if (query) stocks = stocks.filter((stock) => matchesStockSearch(this.stockRef(stock), query));
+    if (stocks.length === 0) return [];
+
+    const at = now();
+    let rate: Rate | null = null;
+    try {
+      rate = (await ratesService.display()).payoutRate;
+    } catch {
+      rate = null;
     }
     stocks.sort((a, b) => {
       const nameA = profileOf(a)?.name ?? a.name;
       const nameB = profileOf(b)?.name ?? b.name;
       return nameA.localeCompare(nameB);
     });
-    const watched = new Set(
-      (await db.watchlistEntry.findMany({ where: { userId } })).map((entry) => entry.stockId),
-    );
     return Promise.all(
       stocks.map((stock) => this.listItem(stock, watched.has(stock.id), rate, at)),
     );

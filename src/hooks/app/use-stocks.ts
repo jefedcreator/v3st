@@ -6,13 +6,10 @@ import { appApi } from "@/utils/app-api";
 import { appKeys } from "@/hooks/app/query-keys";
 import type { AppChartDto, AppStockDetailDto, AppStockListItemDto, ChartRange } from "@/types/app";
 
-export function useStocksQuery(
-  q: { q?: string; watchlist?: boolean },
-  initial?: AppStockListItemDto[],
-) {
+export function useStocksQuery(initial: AppStockListItemDto[]) {
   return useQuery({
-    queryKey: [...appKeys.stocks(q)],
-    queryFn: () => appApi.stocks.list(q),
+    queryKey: appKeys.stocks({}),
+    queryFn: () => appApi.stocks.list({}),
     initialData: initial,
   });
 }

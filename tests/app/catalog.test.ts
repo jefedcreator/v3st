@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { GET as stocksGET } from "@/app/api/v1/app/stocks/route";
 import { GET as stockGET } from "@/app/api/v1/app/stocks/[id]/route";
@@ -54,6 +54,18 @@ async function listStocks(cookie: string, query = ""): Promise<ListItem[]> {
 }
 
 describe("customer catalog", () => {
+  it("returns an empty catalog without waiting on rates when the customer network has no listings", async () => {
+    const { cookie } = await signInCustomer("empty-catalog@v3st.test");
+    await makeCatalogStock({ displayTicker: "TSTA", chain: "basesepolia" });
+    const displayRate = vi.spyOn(ratesService, "display");
+    try {
+      expect(await listStocks(cookie)).toEqual([]);
+      expect(displayRate).not.toHaveBeenCalled();
+    } finally {
+      displayRate.mockRestore();
+    }
+  });
+
   it("lists only profiled stocks on the customer network", async () => {
     const { cookie } = await signInCustomer("catalog@v3st.test");
     await makeCatalogStock({ displayTicker: "TSTA", referencePriceMicroUsd: 2_000_000n, referenceBasis: "token_nav", referenceAsOf: new Date() });
