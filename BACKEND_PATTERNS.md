@@ -323,7 +323,7 @@ Requires an `Idempotency-Key` header matching `^[A-Za-z0-9_-]{8,128}$` — missi
 
 ### `sameOriginMiddleware` and `originMiddleware`
 
-`sameOriginMiddleware` accepts the configured app origin and permits a missing `Origin` for non-browser clients. When the configured app URL is loopback, it also accepts a matching loopback request origin with `Sec-Fetch-Site: same-origin`. `originMiddleware` applies these checks to cookie-authenticated requests with methods other than GET and HEAD. A rejected origin receives `403 CROSS_ORIGIN`.
+`sameOriginMiddleware` accepts the configured app origin and permits a missing `Origin` for non-browser clients. On a Vercel Production deployment, it also accepts the HTTPS origin from the platform's `VERCEL_PROJECT_PRODUCTION_URL`. When the configured app URL is loopback, it accepts a matching loopback request origin with `Sec-Fetch-Site: same-origin`. `originMiddleware` applies these checks to cookie-authenticated requests with methods other than GET and HEAD. A rejected origin receives `403 CROSS_ORIGIN`.
 
 
 ---

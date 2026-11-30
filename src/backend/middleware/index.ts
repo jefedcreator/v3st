@@ -412,6 +412,14 @@ function isAllowedAppOrigin(
 ): boolean {
   const configured = new URL(env.NEXT_PUBLIC_APP_URL);
   if (origin === configured.origin) return true;
+  const vercelProductionHost = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  if (
+    process.env.VERCEL_ENV === "production" &&
+    vercelProductionHost &&
+    origin === `https://${vercelProductionHost}`
+  ) {
+    return true;
+  }
   if (
     !LOOPBACK_APP_HOSTS.has(configured.hostname) ||
     request.headers.get("sec-fetch-site") !== "same-origin"

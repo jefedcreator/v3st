@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { POST as betaPrivyTokensPOST } from "@/app/api/v1/app/beta/privy-tokens/route";
 import { POST as privySignInPOST } from "@/app/api/v1/app/auth/privy/route";
@@ -195,6 +195,39 @@ describe("customer sign-in with Privy email codes", () => {
     });
     expect(signedOut.status).toBe(200);
   });
+
+  it.each([
+    { environment: "production", status: 200 },
+    { environment: "preview", status: 403 },
+  ])(
+    "checks the Vercel production origin during a $environment deployment",
+    async ({ environment, status }) => {
+      const host = "v3st-beta.vercel.app";
+      const origin = `https://${host}`;
+      vi.stubEnv("VERCEL_ENV", environment);
+      vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", host);
+      try {
+        const headers = { origin, host, "sec-fetch-site": "same-origin" };
+        const minted = await callRoute(betaPrivyTokensPOST, {
+          method: "POST",
+          url: `${origin}/api/v1/app/beta/privy-tokens`,
+          body: { email: "hosted-beta@example.com" },
+          headers,
+        });
+        expect(minted.status).toBe(status);
+        const tokens = await mintedTokensFor("hosted-beta@example.com");
+        const signedIn = await callAppRoute(privySignInPOST, {
+          method: "POST",
+          url: `${origin}/api/v1/app/auth/privy`,
+          body: tokens,
+          headers,
+        });
+        expect(signedIn.status).toBe(status);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it.each([
     { origin: "https://evil.example", host: "localhost:3000", site: "cross-site" },
