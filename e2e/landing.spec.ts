@@ -148,6 +148,41 @@ test("ticker falls back to names when prices are unavailable", async ({ page }) 
   );
 });
 
+test("public stock pages have a company-specific share preview", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#stocks");
+  await page.locator('.ticker-list:not(.ticker-duplicate) a[href="/stocks/apple"]').click();
+  await expect(page).toHaveURL("/stocks/apple");
+  await expect(page.getByRole("heading", { name: "Apple", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in to V3ST" })).toHaveAttribute("href", "/signin?next=%2Fstocks%2Fapple");
+  await expect(page.getByRole("heading", { name: "Your position" })).toHaveCount(0);
+  const origin = new URL(page.url()).origin;
+
+  const images = [];
+  for (const [slug, title] of [["apple", "Apple (AAPL)"], ["alphabet-google", "Alphabet (Google) (GOOGL)"]]) {
+    const url = `${origin}/stocks/${slug}`;
+    const shared = await page.request.get(url, { headers: { "User-Agent": "Twitterbot" } });
+    expect(shared.status()).toBe(200);
+    const head = (await shared.text()).split("</head>")[0];
+    expect(head).toContain(`<link rel="canonical" href="${url}"`);
+    expect(head).toContain(`<meta property="og:title" content="${title} · V3ST"`);
+    expect(head).toContain(`<meta property="og:image" content="${url}/og"`);
+    expect(head).toContain(`<meta name="twitter:card" content="summary_large_image"`);
+
+    const image = await page.request.get(`${url}/og`);
+    expect(image.ok()).toBe(true);
+    expect(image.headers()["content-type"]).toBe("image/png");
+    const png = await image.body();
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+    images.push(png);
+  }
+  expect(images[0]?.equals(images[1]!)).toBe(false);
+  for (const path of ["/stocks/unknown-company", "/stocks/test-stock-a", "/stocks/test-stock-a/og"]) {
+    expect((await page.request.get(path)).status()).toBe(404);
+  }
+});
+
 // The real list; the mobile loop's aria-hidden duplicate is excluded.
 const BUILT_WITH_LIST = "#built-with .built-with-row:not(.logo-marquee-duplicate)";
 

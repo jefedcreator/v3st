@@ -1,6 +1,8 @@
+import Link from "next/link";
 import * as React from "react";
 
 import type { PublicTickerRow } from "@/types/landing";
+import { stockHref } from "@/utils/app-paths";
 
 import { formatChangeBps, formatTickerPrice } from "./format";
 import { LogoBadge } from "./logo-badge";
@@ -35,34 +37,36 @@ export function TickerRow(props: { row: PublicTickerRow }): React.JSX.Element {
   const negative = change !== null && change < 0;
   const toneClass = negative ? "ticker-loss" : "ticker-gain";
   return (
-    <li className="ticker-row">
-      <LogoBadge ticker={row.ticker} logoPath={row.logo_path} alt={row.name} />
-      <span className="ticker-id">
-        <span className="ticker-symbol">{row.ticker}</span>
-        <span className="ticker-chip">{row.sector}</span>
-      </span>
-      <span className="ticker-name">{row.name}</span>
-      {points !== null ? (
-        <svg
-          className={`ticker-line ${toneClass}`}
-          viewBox="0 0 120 32"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-      ) : (
-        <span className="ticker-line ticker-line-empty" aria-hidden="true" />
-      )}
-      <span className="ticker-numbers">
-        {row.price_kobo !== null ? (
-          <span className="ticker-price">{formatTickerPrice(row.price_kobo)}</span>
-        ) : null}
-        {change !== null ? <span className={`ticker-change ${toneClass}`}>{formatChangeBps(change)}</span> : null}
-        {row.price_status === "delayed" ? <span className="ticker-chip">Delayed</span> : null}
-        {row.price_is_estimate ? <span className="ticker-chip">Estimate</span> : null}
-      </span>
+    <li>
+      <Link href={stockHref(row.slug)} prefetch={false} className="ticker-row">
+        <LogoBadge ticker={row.ticker} logoPath={row.logo_path} alt={row.name} />
+        <span className="ticker-id">
+          <span className="ticker-symbol">{row.ticker}</span>
+          <span className="ticker-chip">{row.sector}</span>
+        </span>
+        <span className="ticker-name">{row.name}</span>
+        {points !== null ? (
+          <svg
+            className={`ticker-line ${toneClass}`}
+            viewBox="0 0 120 32"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+        ) : (
+          <span className="ticker-line ticker-line-empty" aria-hidden="true" />
+        )}
+        <span className="ticker-numbers">
+          {row.price_kobo !== null ? (
+            <span className="ticker-price">{formatTickerPrice(row.price_kobo)}</span>
+          ) : null}
+          {change !== null ? <span className={`ticker-change ${toneClass}`}>{formatChangeBps(change)}</span> : null}
+          {row.price_status === "delayed" ? <span className="ticker-chip">Delayed</span> : null}
+          {row.price_is_estimate ? <span className="ticker-chip">Estimate</span> : null}
+        </span>
+      </Link>
     </li>
   );
 }

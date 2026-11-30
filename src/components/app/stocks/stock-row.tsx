@@ -6,13 +6,19 @@ import { cn } from "@/utils/cn";
 import type { AppStockListItemDto, AppStockRefDto } from "@/types/app";
 import { Badge, Tabs, TabsList, TabsTrigger } from "@/primitives";
 import { moneyText } from "@/primitives/money-text";
+import { stockHref } from "@/utils/app-paths";
 import { priceCaption, returnText, tradingChip } from "./price-status";
 import { StockMark } from "./stock-mark";
 
-export type StockLabel = Omit<AppStockRefDto, "id">;
-export type StockPreview = StockLabel & { price_kobo: string | null; price_caption: string | null };
+type StockLabel = Pick<AppStockRefDto, "ticker" | "name" | "logo_path">;
+export type StockPreview = StockLabel & {
+  slug: string;
+  price_kobo: string | null;
+  price_caption: string | null;
+};
 
 const rowClass = "flex min-h-11 items-center gap-3 border-b border-stroke py-3 last:border-b-0";
+const linkClass = cn(rowClass, "transition-colors hover:bg-surface");
 
 function StockIdentity({ stock, caption }: { stock: StockLabel; caption?: string | null }) {
   return (
@@ -29,7 +35,7 @@ function StockIdentity({ stock, caption }: { stock: StockLabel; caption?: string
 
 export function StockPreviewRow({ stock }: { stock: StockPreview }) {
   return (
-    <div className={rowClass}>
+    <Link href={stockHref(stock.slug)} className={linkClass}>
       <StockIdentity stock={stock} caption={stock.price_caption} />
       <span className="text-ink text-[15px] tabular-nums">
         {stock.price_kobo === null ? (
@@ -39,7 +45,7 @@ export function StockPreviewRow({ stock }: { stock: StockPreview }) {
           </>
         ) : moneyText(stock.price_kobo)}
       </span>
-    </div>
+    </Link>
   );
 }
 
@@ -48,8 +54,8 @@ export function StockRow({ stock, now }: { stock: AppStockListItemDto; now: Date
   const chip = tradingChip(stock.trading);
   return (
     <Link
-      href={`/stocks/${stock.id}`}
-      className={cn(rowClass, "transition-colors hover:bg-surface")}
+      href={stockHref(stock.slug ?? stock.id)}
+      className={linkClass}
     >
       <StockIdentity stock={stock} caption={priceCaption(stock.price_status, stock.price_as_of, now)} />
       <span className="flex shrink-0 flex-col items-end gap-0.5">

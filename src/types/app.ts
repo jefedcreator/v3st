@@ -73,18 +73,22 @@ export type AppPriceStatus = "live" | "delayed" | "unavailable";
 
 export type AppStockRefDto = {
   id: string;
+  slug: string | null;
   ticker: string;
   name: string;
   logo_path: string | null;
 };
 
-export type AppStockListItemDto = AppStockRefDto & {
-  sector: string;
+export type AppStockPriceDto = {
   price_kobo: string | null;
-  price_usd_micro: string | null;
   price_status: AppPriceStatus;
   price_as_of: string | null;
   change_24h_bps: number | null;
+};
+
+export type AppStockListItemDto = AppStockRefDto & AppStockPriceDto & {
+  sector: string;
+  price_usd_micro: string | null;
   trading: AppTrading;
   on_watchlist: boolean;
   is_test: boolean;

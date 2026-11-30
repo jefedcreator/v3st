@@ -1,5 +1,13 @@
 import type { AppOnboardingStepKey } from "@/types/app";
 
+export function stockHref(slugOrId: string): string {
+  return `/stocks/${encodeURIComponent(slugOrId)}`;
+}
+
+export function signInHref(next: string): string {
+  return `/signin?next=${encodeURIComponent(next)}`;
+}
+
 // A trusted redirect target on this site: a path, never an auth or API path.
 export function safeNext(next: string | null | undefined): string {
   if (next === null || next === undefined || next === "") return "/home";

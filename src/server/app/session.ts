@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { SESSION_COOKIE_NAME } from "@/server/auth/constants";
 import { authService } from "@/backend/services/auth";
 import type { AuthenticatedUser } from "@/backend/middleware/types";
+import { signInHref } from "@/utils/app-paths";
 import { UnauthorizedException } from "@/utils/exceptions";
 
 // The current customer of a request, or null when there is no valid session.
@@ -24,7 +25,7 @@ export const getCurrentCustomer = cache(async (): Promise<AuthenticatedUser | nu
 export async function requireCustomer(nextPath: string): Promise<AuthenticatedUser> {
   const user = await getCurrentCustomer();
   if (user === null) {
-    redirect(`/signin?next=${encodeURIComponent(nextPath)}`);
+    redirect(signInHref(nextPath));
   }
   return user;
 }

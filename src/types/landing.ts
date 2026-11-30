@@ -6,6 +6,7 @@ import type { AppPriceStatus } from "@/types/app";
 
 export type PublicTickerRow = {
   ticker: string;
+  slug: string;
   name: string;
   sector: string;
   logo_path: string;

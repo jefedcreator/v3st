@@ -9,8 +9,8 @@ const PAGES: { route: string; group: string }[] = [
   { route: "/signin", group: "(auth)/signin" },
   { route: "/setup", group: "(setup)/setup" },
   { route: "/home", group: "(app)/home" },
-  { route: "/stocks", group: "(app)/stocks" },
-  { route: "/stocks/[id]", group: "(app)/stocks/[id]" },
+  { route: "/stocks", group: "(app)/stocks/(list)" },
+  { route: "/stocks/[slug]", group: "(app)/stocks/[slug]" },
   { route: "/orders/[id]", group: "(app)/orders/[id]" },
   { route: "/cash", group: "(app)/cash" },
   { route: "/earn", group: "(app)/earn" },
@@ -32,9 +32,9 @@ describe("the app's route inventory", () => {
     }
   });
 
-  it("puts a loading.tsx beside every page except sign-in", () => {
+  it("puts a loading.tsx beside pages that stream their initial content", () => {
     for (const { route, group } of PAGES) {
-      if (route === "/signin") continue;
+      if (route === "/signin" || route === "/stocks/[slug]") continue;
       expect(existsSync(path.join(ROOT, "src/app", group, "loading.tsx")), `${group}/loading.tsx`).toBe(true);
     }
   });
@@ -66,23 +66,25 @@ describe("the app's route inventory", () => {
     }
     expect(links.size).toBeGreaterThan(0);
 
-    // Every route this app serves, as path segments with [id] for a dynamic one.
+    // Every route this app serves. Dynamic segments can be IDs or slugs.
     const routes = [
       ...PAGES.map(({ route }) => route),
       "/settings/bank",
       "/settings/automations",
     ];
     const resolves = (segments: string[]): boolean =>
-      routes.some((route) => route === `/${segments.join("/")}`);
+      routes.some((route) => {
+        const routeSegments = route.slice(1).split("/");
+        return segments.length === routeSegments.length && routeSegments.every(
+          (segment, index) => segment.startsWith("[") || segment === segments[index],
+        );
+      });
 
     for (const link of links) {
       // A template placeholder (and an id with its activity prefix) is one segment.
       const normalised = link.replace(/\$\{[^}]+\}/g, "X");
       const segments = normalised.replace(/^\//, "").split("/");
-      // Static segments first, then the last segment as [id].
-      const asDynamic = [...segments.slice(0, -1), "[id]"];
-      const resolved = resolves(segments) || (segments.length > 1 && resolves(asDynamic));
-      expect(resolved, `unresolved backend link: ${link} (normalised ${normalised})`).toBe(true);
+      expect(resolves(segments), `unresolved backend link: ${link} (normalised ${normalised})`).toBe(true);
     }
   });
 });

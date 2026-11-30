@@ -69,6 +69,8 @@ Bank-transfer deposits use `pay_to`. A Paystack deposit that can accept payment 
 
 ### Catalog, holdings, home, orders
 
+The stock directory links to `/stocks/[slug]`. Slugs come from the display names in the company profiles. Public companies have a share preview at `/stocks/[slug]/og`. Stock API and order requests still use the stock `id`. A catalog row can use its `id` for navigation when it has no `slug`.
+
 | Route | Body / query | Data |
 | --- | --- | --- |
 | `GET /api/v1/app/stocks?q=&watchlist=true` | query | catalog list with prices in kobo |

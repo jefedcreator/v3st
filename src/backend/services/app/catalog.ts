@@ -1,4 +1,4 @@
-import type { Stock } from "@/server/prisma";
+import type { Prisma, Stock } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
@@ -21,13 +21,19 @@ import type { Rate } from "@/utils/money";
 import { matchesStockSearch } from "@/utils/stock-search";
 
 import { sharesMicroOf, toKobo } from "./format";
-import type { AppTrading, AppPriceStatus, AppStockRefDto, AppStockListItemDto, AppPositionSummaryDto, AppStockDetailDto, AppChartDto } from "@/types/app";
+import type { AppTrading, AppPriceStatus, AppStockRefDto, AppStockListItemDto, AppPositionSummaryDto, AppStockDetailDto, AppChartDto, AppStockPriceDto } from "@/types/app";
 
 export type { AppTrading, AppPriceStatus, AppStockRefDto, AppStockListItemDto, AppPositionSummaryDto, AppStockDetailDto, AppChartDto } from "@/types/app";
 
 function profileOf(stock: Stock) {
-  return stock.displayTicker ? STOCK_PROFILES[stock.displayTicker] : undefined;
+  const ticker = stock.displayTicker;
+  return ticker !== null && Object.hasOwn(STOCK_PROFILES, ticker) ? STOCK_PROFILES[ticker] : undefined;
 }
+
+const listingOrder: Prisma.StockOrderByWithRelationInput[] = [
+  { createdAt: "desc" },
+  { id: "desc" },
+];
 
 // Share price (micro-USD per share) recorded in a snapshot row.
 export function sharePriceFromSnapshot(
@@ -46,8 +52,7 @@ class AppCatalogService {
       stock.chain === customerChain() &&
       stock.enabled &&
       !stock.delisted &&
-      stock.displayTicker !== null &&
-      stock.displayTicker in STOCK_PROFILES
+      profileOf(stock) !== undefined
     );
   }
 
@@ -55,10 +60,46 @@ class AppCatalogService {
     const profile = profileOf(stock);
     return {
       id: stock.id,
+      slug: this.inCatalog(stock) ? profile?.slug ?? null : null,
       ticker: stock.displayTicker ?? stock.symbol,
       name: profile?.name ?? stock.name,
       logo_path: profile?.logoPath ?? null,
     };
+  }
+
+  async findListing(ticker: string): Promise<Stock | null> {
+    return db.stock.findFirst({
+      where: { chain: customerChain(), enabled: true, delisted: false, displayTicker: ticker },
+      orderBy: listingOrder,
+    });
+  }
+
+  async canonicalSlug(stockId: string): Promise<string | null> {
+    const stock = await db.stock.findUnique({ where: { id: stockId } });
+    if (!stock?.displayTicker || !this.inCatalog(stock)) return null;
+    const profile = profileOf(stock);
+    if (!profile?.logoPath) return null;
+    const listing = await this.findListing(stock.displayTicker);
+    return listing?.id === stock.id ? profile.slug : null;
+  }
+
+  async publicMarket(stock: Stock): Promise<{ price: AppStockPriceDto; chart: AppChartDto } | null> {
+    if (!this.inCatalog(stock) || !profileOf(stock)?.logoPath) return null;
+    const at = now();
+    const rate = await this.displayRate();
+    const [price, chart] = await Promise.all([
+      this.priceFields(stock, rate, at),
+      this.chartWithRate(stock.id, "1D", rate, at),
+    ]);
+    return { price, chart };
+  }
+
+  private async displayRate(): Promise<Rate | null> {
+    try {
+      return (await ratesService.display()).payoutRate;
+    } catch {
+      return null;
+    }
   }
 
   private tradingStatus(stock: Stock, at: Date): AppTrading {
@@ -91,9 +132,7 @@ class AppCatalogService {
     stock: Stock,
     rate: Rate | null,
     at: Date,
-  ): Promise<
-    Pick<AppStockListItemDto, "price_kobo" | "price_status" | "price_as_of" | "change_24h_bps">
-  > {
+  ): Promise<AppStockPriceDto> {
     const display = referenceDisplay(stock, at);
     // A price older than the display window is unknown to the customer: no
     // number is shown, only "unavailable".
@@ -139,6 +178,7 @@ class AppCatalogService {
         delisted: false,
         displayTicker: { in: Object.keys(STOCK_PROFILES) },
       },
+      orderBy: listingOrder,
     });
     if (rows.length === 0) return [];
 
@@ -147,25 +187,32 @@ class AppCatalogService {
         .map((entry) => entry.stockId),
     );
     let stocks = rows.filter((stock) => this.inCatalog(stock));
+    const listingIds = new Map<string, string>();
+    for (const stock of stocks) {
+      if (stock.displayTicker !== null && !listingIds.has(stock.displayTicker)) {
+        listingIds.set(stock.displayTicker, stock.id);
+      }
+    }
     if (q.watchlist) stocks = stocks.filter((stock) => watched.has(stock.id));
     const query = q.query;
     if (query) stocks = stocks.filter((stock) => matchesStockSearch(this.stockRef(stock), query));
     if (stocks.length === 0) return [];
 
     const at = now();
-    let rate: Rate | null = null;
-    try {
-      rate = (await ratesService.display()).payoutRate;
-    } catch {
-      rate = null;
-    }
+    const rate = await this.displayRate();
     stocks.sort((a, b) => {
       const nameA = profileOf(a)?.name ?? a.name;
       const nameB = profileOf(b)?.name ?? b.name;
       return nameA.localeCompare(nameB);
     });
     return Promise.all(
-      stocks.map((stock) => this.listItem(stock, watched.has(stock.id), rate, at)),
+      stocks.map(async (stock) => {
+        const item = await this.listItem(stock, watched.has(stock.id), rate, at);
+        // Multiple deployments can contain the same company. The other rows
+        // still open their own authenticated detail by ID.
+        if (listingIds.get(item.ticker) !== item.id) item.slug = null;
+        return item;
+      }),
     );
   }
 
@@ -200,27 +247,20 @@ class AppCatalogService {
   // carries a logo, in profile order, never test fixtures. A stock missing from
   // the catalog keeps its row with null prices rather than being dropped.
   async publicTicker(at: Date = now()): Promise<PublicTickerDto> {
-    let rate: Rate | null = null;
-    try {
-      rate = (await ratesService.display()).payoutRate;
-    } catch {
-      rate = null;
-    }
+    const rate = await this.displayRate();
     const rows = await db.stock.findMany({
       where: {
         chain: customerChain(),
         enabled: true,
         delisted: false,
-        displayTicker: { in: Object.keys(STOCK_PROFILES) },
+        displayTicker: { in: [...PUBLIC_TICKERS] },
       },
+      orderBy: listingOrder,
     });
-    const byTicker = new Map(
-      rows.filter((stock) => this.inCatalog(stock)).map((stock) => [stock.displayTicker!, stock]),
-    );
     const out: PublicTickerRow[] = [];
     for (const ticker of PUBLIC_TICKERS) {
       const profile = STOCK_PROFILES[ticker]!;
-      const stock = byTicker.get(ticker);
+      const stock = rows.find((stock) => stock.displayTicker === ticker);
       let price_kobo: string | null = null;
       let price_status: AppPriceStatus = "unavailable";
       let price_as_of: string | null = null;
@@ -237,6 +277,7 @@ class AppCatalogService {
       }
       out.push({
         ticker,
+        slug: profile.slug,
         name: profile.name,
         sector: profile.sector,
         logo_path: profile.logoPath ?? "",
@@ -259,12 +300,7 @@ class AppCatalogService {
     const stock = await db.stock.findUnique({ where: { id: stockId } });
     if (!stock) throw new NotFoundException("Stock not found");
     const at = now();
-    let rate: Rate | null = null;
-    try {
-      rate = (await ratesService.display()).payoutRate;
-    } catch {
-      rate = null;
-    }
+    const rate = await this.displayRate();
     if (!this.inCatalog(stock)) {
       // Outside the catalog only visible when the customer holds it.
       const positions = await positionService.list(userId);
@@ -303,12 +339,16 @@ class AppCatalogService {
 
   async chart(stockId: string, range: ChartRange): Promise<AppChartDto> {
     const at = now();
-    let rate: Rate | null = null;
-    try {
-      rate = (await ratesService.display()).payoutRate;
-    } catch {
-      rate = null;
-    }
+    const rate = await this.displayRate();
+    return this.chartWithRate(stockId, range, rate, at);
+  }
+
+  private async chartWithRate(
+    stockId: string,
+    range: ChartRange,
+    rate: Rate | null,
+    at: Date,
+  ): Promise<AppChartDto> {
     const series = await stockHistory.series(stockId, range, at);
     if (series.length < 2 || rate === null) {
       return { range, status: "not_enough_data", points: [], change_bps: null };

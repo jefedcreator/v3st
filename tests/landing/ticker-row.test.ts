@@ -12,6 +12,7 @@ import type { PublicTickerRow } from "@/types/landing";
 function row(overrides: Partial<PublicTickerRow>): PublicTickerRow {
   return {
     ticker: "AAPL",
+    slug: "apple",
     name: "Apple",
     sector: "Technology",
     logo_path: "/stocks/aapl.svg",
@@ -47,6 +48,7 @@ it("marks SpaceX's estimate with an Estimate chip, even with no price", () => {
   const html = render(
     row({
       ticker: "SPCX",
+      slug: "spacex",
       name: "SpaceX",
       price_is_estimate: true,
       price_kobo: null,
@@ -68,4 +70,8 @@ it("draws a falling line in the loss colour with a true minus", () => {
 
 it("labels the badge with the company name", () => {
   expect(render(row({}))).toContain('alt="Apple"');
+});
+
+it("links to the public stock page", () => {
+  expect(render(row({}))).toContain('href="/stocks/apple"');
 });

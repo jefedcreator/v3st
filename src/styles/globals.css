@@ -833,6 +833,12 @@
   background: var(--color-surface);
   box-shadow: 0 0 24px rgb(0 128 77 / 0.26);
 }
+.ticker-row:hover {
+  border-color: var(--color-ring);
+}
+.ticker-row:focus-visible {
+  outline-offset: -2px;
+}
 .ticker-id {
   display: flex;
   align-items: center;
@@ -1465,6 +1471,11 @@
 }
 [data-reduced-motion="true"] .ticker-marquee {
   animation: none;
+}
+[data-reduced-motion="true"] .ticker-viewport {
+  overflow-y: auto;
+  mask-image: none;
+  -webkit-mask-image: none;
 }
 
 .how-beam img {

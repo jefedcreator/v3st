@@ -24,10 +24,11 @@ export default async function StocksListPage({
   if (stocks === null) return <AppError />;
   const prices = stocks.length === 0 ? await readStockPreviewPrices() : null;
   const preview = profileOnlyTicker().rows
-    .map(({ ticker, name, logo_path }) => {
+    .map(({ ticker, slug, name, logo_path }) => {
       const price = prices?.[ticker];
       return {
         ticker,
+        slug,
         name,
         logo_path,
         price_kobo: price?.price_kobo ?? null,

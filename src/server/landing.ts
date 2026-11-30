@@ -22,6 +22,7 @@ export function profileOnlyTicker(): PublicTickerDto {
     const profile = STOCK_PROFILES[ticker]!;
     return {
       ticker,
+      slug: profile.slug,
       name: profile.name,
       sector: profile.sector,
       logo_path: profile.logoPath ?? "",

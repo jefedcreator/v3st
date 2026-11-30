@@ -11,7 +11,7 @@ import type { AppOrderPreviewDto } from "@/types/app";
 function preview(overrides: Partial<AppOrderPreviewDto>): AppOrderPreviewDto {
   const base: AppOrderPreviewDto = {
     preview_id: "p1",
-    stock: { id: "stk1", ticker: "TSLA", name: "Tesla", logo_path: null },
+    stock: { id: "stk1", slug: "tesla", ticker: "TSLA", name: "Tesla", logo_path: null },
     side: "buy",
     pay_with: "cash",
     executes: "now",

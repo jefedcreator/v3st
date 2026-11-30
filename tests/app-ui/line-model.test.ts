@@ -45,7 +45,7 @@ function order(overrides: Partial<AppOrderDto> = {}): AppOrderDto {
   const base: AppOrderDto = {
     id: "ck1",
     reference: "ref-ck1",
-    stock: { id: "stk1", name: "Tesla", ticker: "TSLA", logo_path: null },
+    stock: { id: "stk1", slug: "tesla", name: "Tesla", ticker: "TSLA", logo_path: null },
     side: "buy",
     status: "waiting_for_price",
     title: "Waiting for prices to update",

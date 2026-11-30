@@ -17,7 +17,7 @@ export function PriceChart({
 }: {
   range: ChartRange;
   chart: AppChartDto | null;
-  onRangeChange: (range: ChartRange) => void;
+  onRangeChange?: (range: ChartRange) => void;
 }) {
   const width = 640;
   const height = 160;
@@ -26,19 +26,18 @@ export function PriceChart({
 
   return (
     <div className="flex flex-col gap-3">
-      <Tabs
-        value={range}
-        onValueChange={(value) => onRangeChange(value as ChartRange)}
-      >
-        {/* Six 44px targets fit a 320px phone only edge to edge. */}
-        <TabsList aria-label="Price range" className="w-full gap-0.5">
-          {RANGES.map((r) => (
-            <TabsTrigger key={r} value={r} className="min-w-11 px-0">
-              {r}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      {onRangeChange && (
+        <Tabs value={range} onValueChange={(value) => onRangeChange(value as ChartRange)}>
+          {/* Six 44px targets fit a 320px phone only edge to edge. */}
+          <TabsList aria-label="Price range" className="w-full gap-0.5">
+            {RANGES.map((r) => (
+              <TabsTrigger key={r} value={r} className="min-w-11 px-0">
+                {r}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      )}
       {chart === null && (
         <p className="text-muted-foreground text-sm">The chart isn&apos;t available right now.</p>
       )}

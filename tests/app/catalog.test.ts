@@ -35,6 +35,7 @@ async function makeCatalogStock(overrides: Partial<Stock> & { displayTicker: str
 
 type ListItem = {
   id: string;
+  slug: string | null;
   ticker: string;
   name: string;
   price_kobo: string | null;
@@ -104,11 +105,30 @@ describe("customer catalog", () => {
     const items = await listStocks(cookie);
     expect(items.map((i) => i.ticker)).toEqual(["TSTA"]);
     expect(items[0]!.name).toBe("Test Stock A");
+    expect(items[0]!.slug).toBe("test-stock-a");
     expect(items[0]!.trading).toBe("available");
     expect(items[0]!.price_status).toBe("live");
     const payout = (await ratesService.display()).payoutRate;
     expect(items[0]!.price_usd_micro).toBe("2000000");
     expect(items[0]!.price_kobo).toBe(((2_000_000n * payout.kobo) / payout.microUsd).toString());
+  });
+
+  it("resolves the current listing and preserves IDs for other deployments", async () => {
+    const { cookie } = await signInCustomer("stock-slugs@v3st.test");
+    const older = await makeCatalogStock({ displayTicker: "AAPL", createdAt: new Date("2026-11-01T00:00:00Z") });
+    const current = await makeCatalogStock({ displayTicker: "AAPL", createdAt: new Date("2026-11-13T00:00:00Z") });
+    const retired = await makeCatalogStock({ displayTicker: "AAPL", enabled: false });
+    const fixture = await makeCatalogStock({ displayTicker: "TSTA" });
+
+    const items = await listStocks(cookie);
+    expect(items.find(({ id }) => id === current.id)?.slug).toBe("apple");
+    expect(items.find(({ id }) => id === older.id)?.slug).toBeNull();
+    expect((await appCatalogService.findListing("AAPL"))?.id).toBe(current.id);
+    await expect(appCatalogService.canonicalSlug(current.id)).resolves.toBe("apple");
+    await expect(appCatalogService.canonicalSlug(older.id)).resolves.toBeNull();
+    await expect(appCatalogService.canonicalSlug(retired.id)).resolves.toBeNull();
+    await expect(appCatalogService.canonicalSlug(fixture.id)).resolves.toBeNull();
+    await expect(appCatalogService.publicMarket(fixture)).resolves.toBeNull();
   });
 
   it("marks delayed and missing prices honestly", async () => {

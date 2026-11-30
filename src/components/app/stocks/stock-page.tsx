@@ -10,7 +10,7 @@ import { formatChangeBps, formatShares } from "@/utils/format";
 import { useNow } from "@/hooks/app/use-now";
 import { useChartQuery, useStockQuery } from "@/hooks/app/use-stocks";
 import { moneyText } from "@/primitives/money-text";
-import { Button } from "@/primitives";
+import { Button, CopyButton } from "@/primitives";
 import { PageHeader } from "@/components/app/page-header";
 import { DocumentDialog } from "@/components/app/documents/document-dialog";
 import { SetupGate } from "@/components/app/setup-gate";
@@ -26,10 +26,12 @@ export function StockPage({
   stock: initial,
   chart: initialChart,
   limits,
+  shareUrl,
 }: {
   stock: AppStockDetailDto;
   chart: AppChartDto | null;
   limits: MoneyLimits;
+  shareUrl: string | null;
 }) {
   const now = useNow(60_000);
   const { data: stock } = useStockQuery(initial.id, initial);
@@ -56,6 +58,7 @@ export function StockPage({
       <div className="flex items-center gap-3">
         <StockMark logoPath={stock.logo_path} name={stock.name} size={48} />
         <p className="text-subtle text-sm">{stock.ticker}</p>
+        {shareUrl !== null && <CopyButton value={shareUrl} label="Copy stock link" className="ml-auto" />}
       </div>
       <section aria-label="Price" className="flex flex-col gap-1">
         <p className="type-app-figure text-heading">{moneyText(stock.price_kobo)}</p>

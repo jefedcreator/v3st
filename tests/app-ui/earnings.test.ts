@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { choiceLine, minimumPayoutLine, outcomeLabel } from "@/components/app/earnings/earnings";
-import type { AppEarningsDto, AppEarningsWeekDto } from "@/types/app";
+import type { AppEarningsDto, AppEarningsWeekDto, AppStockRefDto } from "@/types/app";
 
 function earnings(o: Partial<AppEarningsDto> = {}): AppEarningsDto {
   const base: AppEarningsDto = {
@@ -17,8 +17,8 @@ function earnings(o: Partial<AppEarningsDto> = {}): AppEarningsDto {
   return { ...base, ...o };
 }
 
-function ref(name: string): { id: string; ticker: string; name: string; logo_path: null } {
-  return { id: "stk1", ticker: name.slice(0, 2).toUpperCase(), name, logo_path: null };
+function ref(name: string): AppStockRefDto {
+  return { id: "stk1", slug: null, ticker: name.slice(0, 2).toUpperCase(), name, logo_path: null };
 }
 
 it("names weekly outcomes and the choice", () => {

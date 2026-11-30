@@ -40,6 +40,7 @@ import type {
   AppProfileDto,
 } from "@/types/app";
 import type { AuthenticatedUser } from "@/backend/middleware/types";
+import type { Stock } from "@/server/prisma";
 
 // One cached server read per API read. Contracts:
 // - null: the read failed (the page shows its error body);
@@ -142,6 +143,22 @@ export const readStockPreviewPrices = cache(async () => {
 
 export const readStock = cache(async (user: AuthenticatedUser, id: string) =>
   catchingDetail<AppStockDetailDto>("stock", async () => appCatalogService.get(user.id, id)),
+);
+
+export const readStockListing = cache(async (ticker: string) =>
+  catchingDetail("stock-listing", async () => {
+    const listing = await appCatalogService.findListing(ticker);
+    if (listing === null) throw new NotFoundException("Stock listing not found");
+    return listing;
+  }),
+);
+
+export const readStockAlias = cache(async (id: string) =>
+  catching("stock-alias", () => appCatalogService.canonicalSlug(id)),
+);
+
+export const readPublicStockMarket = cache(async (stock: Stock) =>
+  catching("public-stock-market", () => appCatalogService.publicMarket(stock)),
 );
 
 export const readOrder = cache(async (user: AuthenticatedUser, id: string) =>

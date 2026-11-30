@@ -1,4 +1,5 @@
 export type StockProfile = {
+  slug: string;
   name: string;
   sector: string;
   summary: string;
@@ -6,18 +7,44 @@ export type StockProfile = {
   estimatedPrice: boolean;
 };
 
+type ProfileDetails = Omit<StockProfile, "slug">;
+
 const profile = (
   name: string,
   sector: string,
   summary: string,
   logoPath: string | null,
   estimatedPrice: boolean,
-): StockProfile => ({ name, sector, summary, logoPath, estimatedPrice });
+): ProfileDetails => ({ name, sector, summary, logoPath, estimatedPrice });
+
+function slugify(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/\p{Mark}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+export function assignStockSlugs(profiles: Record<string, ProfileDetails>): Record<string, StockProfile> {
+  const used = new Set<string>();
+  return Object.fromEntries(Object.entries(profiles).map(([ticker, details]) => {
+    const tickerSlug = slugify(ticker);
+    const base = slugify(details.name) || tickerSlug || "stock";
+    const qualified = tickerSlug ? `${base}-${tickerSlug}` : base;
+    let slug = used.has(base) ? qualified : base;
+    for (let suffix = 2; used.has(slug); suffix++) {
+      slug = `${qualified}-${suffix}`;
+    }
+    used.add(slug);
+    return [ticker, { ...details, slug }];
+  }));
+}
 
 // Customer-facing profiles keyed by display ticker. Real tickers get a logo under
 // /stocks/; the test fixtures have none. Summaries are plain language, no internal
 // vocabulary.
-export const STOCK_PROFILES: Record<string, StockProfile> = {
+export const STOCK_PROFILES = assignStockSlugs({
   AAPL: profile(
     "Apple",
     "Technology",
@@ -88,7 +115,15 @@ export const STOCK_PROFILES: Record<string, StockProfile> = {
     null,
     false,
   ),
-};
+});
+
+const profilesBySlug = new Map(
+  Object.entries(STOCK_PROFILES).map(([ticker, details]) => [details.slug, { ...details, ticker }]),
+);
+
+export function stockProfileBySlug(slug: string): (StockProfile & { ticker: string }) | undefined {
+  return profilesBySlug.get(slug);
+}
 
 // The profiled tickers that carry a logo, in profile order: the landing page's
 // public ticker reads exactly these rows.
