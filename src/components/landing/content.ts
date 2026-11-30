@@ -208,6 +208,118 @@ export const FAQ_ITEMS: readonly {
   },
 ];
 
+export const BETA_DISCLOSURE =
+  "V3ST is in beta. Everything uses test money: no real naira moves and shares have no cash value. Shares track the price of the real company and are not direct ownership. Investing can lose money.";
+
+export const SUPPORT: {
+  readonly intro: string;
+  readonly tip: string;
+  readonly groups: readonly {
+    id: string;
+    title: string;
+    intro?: string;
+    items: readonly { question: string; answer: string }[];
+    link?: { label: string; href: string };
+  }[];
+} = {
+  intro: "Write to us directly, or find a quick answer about the V3ST beta below.",
+  tip: "Include the email on your account, what you were trying to do, a screenshot if you can, and the activity or transaction reference. Never send your PIN.",
+  groups: [
+    {
+      id: "getting-started",
+      title: "Getting started",
+      intro: "Joining the waitlist and signing in to the beta.",
+      items: [
+        {
+          question: "Where do I sign up for the waitlist?",
+          answer: "Use the waitlist form to leave your email address for a beta invitation.",
+        },
+        {
+          question: "How do I sign in after an invitation?",
+          answer: "Open Sign in, enter the email address you joined with, and follow the prompts to continue.",
+        },
+        {
+          question: "What if my sign-in code doesn't arrive?",
+          answer: "Check the email address you entered and look in your spam folder. If you still can't sign in, email support with the address you used. Keep your sign-in code private.",
+        },
+      ],
+      link: { label: "Join the waitlist", href: "/waitlist" },
+    },
+    {
+      id: "setup-identity",
+      title: "Setup & identity",
+      intro: "Finish setting up your account before trying the beta.",
+      items: [
+        {
+          question: "Do I need to submit my BVN?",
+          answer: "Choose a test identity card during setup. The beta does not ask you to submit your real BVN.",
+        },
+        {
+          question: "What is my PIN for?",
+          answer: "Choose a four-digit PIN during setup. V3ST asks for it to confirm actions such as placing an order or changing your bank account.",
+        },
+        {
+          question: "Where can I read the documents I accepted?",
+          answer: "Open Documents in Settings to read the current versions of the beta documents. You can also read the public terms before signing in.",
+        },
+        {
+          question: "Why does my bank account name need to match?",
+          answer: "Setup checks that the bank account name matches the name on your verified test identity. Check that the account details match the test identity you chose.",
+        },
+      ],
+      link: { label: "Read the terms of use", href: "/legal/terms" },
+    },
+    {
+      id: "beta-money",
+      title: "Money in the beta",
+      intro: "Every balance and transfer in the beta uses test money.",
+      items: [
+        {
+          question: "How do I add test money?",
+          answer: "Open Cash and choose Add money to start a test transfer. Follow the instructions on the receipt to try the flow without sending real naira.",
+        },
+        {
+          question: "Where can I check a test withdrawal?",
+          answer: "Open the withdrawal in Activity to see its progress and any bank reference. Withdrawals in the beta are simulated, so no real naira reaches your bank.",
+        },
+        {
+          question: "How do I review a stock order?",
+          answer: "Choose a stock in Stocks to review an order and its fees before confirming. Beta shares track company prices, have no cash value and do not give you direct ownership. Investing can lose money.",
+        },
+        {
+          question: "How do I try Earn?",
+          answer: "Choose an option in Earn to read its risks and review a preview before joining. Earn is optional and can earn nothing or return less than you put in.",
+        },
+        {
+          question: "How do I choose what happens to my test earnings?",
+          answer: "Open Earnings to choose between a test payout and reinvesting. Only eligible, confirmed proceeds can be paid out, and no real naira moves.",
+        },
+      ],
+      link: { label: "Read the risks of investing", href: "/legal/risks" },
+    },
+    {
+      id: "account-privacy",
+      title: "Account & privacy",
+      intro: "Manage your profile and protect access to your account.",
+      items: [
+        {
+          question: "How do I change the name shown in the app?",
+          answer: "Open Settings and select Change name to update your preferred display name.",
+        },
+        {
+          question: "How do I reset a forgotten PIN?",
+          answer: "Open Settings and choose Forgot your PIN? Sign in again by email to set a new PIN. V3ST signs out your other devices when the reset succeeds.",
+        },
+        {
+          question: "How do I sign out of another device?",
+          answer: "Open Devices in Settings to review active sessions and sign out a device you no longer use.",
+        },
+      ],
+      link: { label: "Read the privacy notice", href: "/legal/privacy" },
+    },
+  ],
+};
+
 // The Earn automation copy the "collected every Thursday night" card leans on.
 // content.test.ts keeps the card's wording in step with it.
 export const EARN_COLLECTION_NOTE = EARN_AUTOMATION_COPY;
