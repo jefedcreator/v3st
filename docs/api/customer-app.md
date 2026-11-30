@@ -183,11 +183,11 @@ Customers can sign in during the beta with any email address linked to their ver
 - Email login only; SMS off.
 - "Return user data in an identity token" **on** (the backend verifies `access_token` + `identity_token` offline against `PRIVY_VERIFICATION_KEY` and `PRIVY_APP_ID`; it holds no Privy app secret and never calls Privy's API).
 - Test accounts **on** for the beta.
-- Embedded wallets **off** (`createOnLogin: "off"`, the default); custody stays with V3ST test accounts and the app never asks the customer to sign.
+- Enable Ethereum embedded wallets in the development app. V3ST configures Base Sepolia as the wallet's network and uses its own test execution accounts for settlement.
 - Allowed domains set to the app origin(s).
 - Turn off the app's allowlist under **Users → Access Control** to allow new customers to sign in. [Privy allowlist settings](https://docs.privy.io/user-management/users/managing-users/allowlist)
 
-**Sign-in:** Privy's headless email login — `useLoginWithEmail()`, then `sendCode({ email })` and `loginWithCode({ code })` — then `getAccessToken()` and `getIdentityToken()`, then `POST /api/v1/app/auth/privy` with both tokens. The session cookie is HttpOnly and set by the backend; the response says whether the customer is new and which onboarding step comes next.
+**Sign-in** uses Privy's headless email flow. After `loginWithCode({ code })`, V3ST calls `useCreateWallet().createWallet()` if the authenticated user has no embedded Ethereum wallet. The sign-in page keeps the Privy session available for retries. Once the wallet is ready, the page sends the access and identity tokens to `POST /api/v1/app/auth/privy`. The backend sets the HttpOnly session cookie and returns the next onboarding step.
 
 **Sign-out:** Privy's `logout()` and `POST /api/v1/app/auth/logout`.
 

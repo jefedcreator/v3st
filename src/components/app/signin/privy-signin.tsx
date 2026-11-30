@@ -5,12 +5,16 @@ import * as React from "react";
 import {
   getIdentityToken,
   PrivyProvider,
+  useCreateWallet,
   useLoginWithEmail,
   usePrivy,
+  useUser,
 } from "@privy-io/react-auth";
+import { baseSepolia } from "viem/chains";
 
 import { appApi } from "@/utils/app-api";
 import { afterSignInPath } from "@/utils/app-paths";
+import { hasEmbeddedEthereumWallet } from "@/utils/privy-wallet";
 import {
   Button,
   Input,
@@ -33,6 +37,9 @@ export default function PrivySignin(props: PrivySigninProps) {
       appId={props.appId}
       config={{
         loginMethods: ["email"],
+        defaultChain: baseSepolia,
+        supportedChains: [baseSepolia],
+        // The headless email flow creates the wallet explicitly after login.
         embeddedWallets: { ethereum: { createOnLogin: "off" } },
       }}
     >
@@ -43,7 +50,9 @@ export default function PrivySignin(props: PrivySigninProps) {
 
 function PrivyFlow({ next, signedOut }: PrivySigninProps) {
   const { ready, authenticated, logout, getAccessToken } = usePrivy();
+  const { user, refreshUser } = useUser();
   const { sendCode, loginWithCode } = useLoginWithEmail();
+  const { createWallet } = useCreateWallet();
   const router = useRouter();
 
   const [email, setEmail] = React.useState("");
@@ -52,6 +61,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
   const [stage, setStage] = React.useState<"email" | "code">("email");
   const [error, setError] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
+  const [setupFailed, setSetupFailed] = React.useState(false);
   const [now, setNow] = React.useState(() => Date.now());
   const exchanged = React.useRef(false);
 
@@ -79,39 +89,67 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
     };
   }, [storedSessionCleared, ready, authenticated, logout]);
 
-  // Exchange both tokens with V3ST exactly once per Privy sign-in, then leave.
-  React.useEffect(() => {
-    if (!storedSessionCleared || !ready || !authenticated || exchanged.current) return;
+  // Finish provisioning before the token exchange navigates away from Privy.
+  const finishSignIn = React.useCallback(async () => {
+    if (!storedSessionCleared || !ready || !authenticated || user === null || exchanged.current) return;
     exchanged.current = true;
-    void (async () => {
+    setPending(true);
+    if (!hasEmbeddedEthereumWallet(user)) {
       try {
-        const [accessToken, identityToken] = await Promise.all([
-          getAccessToken(),
-          getIdentityToken(),
-        ]);
-        if (accessToken === null || identityToken === null) {
-          exchanged.current = false;
+        await createWallet();
+      } catch {
+        // Another tab or a retried request may have already created it.
+        const currentUser = await refreshUser().catch(() => null);
+        if (currentUser?.id !== user.id || !hasEmbeddedEthereumWallet(currentUser)) {
+          setSetupFailed(true);
           setPending(false);
-          setError("That code didn't work. Check it and try again.");
           return;
         }
-        const res = await appApi.auth.privy({
-          access_token: accessToken,
-          identity_token: identityToken,
-        });
-        router.replace(afterSignInPath(res.next_step, next));
-      } catch (caught) {
-        // End the Privy session after a failed exchange so another email can be tried.
-        setPending(false);
-        setError(signinErrorMessage(caught));
-        try {
-          await logout();
-        } finally {
-          exchanged.current = false;
-        }
       }
-    })();
-  }, [storedSessionCleared, ready, authenticated, getAccessToken, logout, next, router]);
+    }
+    setSetupFailed(false);
+    try {
+      const [accessToken, identityToken] = await Promise.all([
+        getAccessToken(),
+        getIdentityToken(),
+      ]);
+      if (accessToken === null || identityToken === null) {
+        throw new Error("Missing sign-in credentials");
+      }
+      const res = await appApi.auth.privy({
+        access_token: accessToken,
+        identity_token: identityToken,
+      });
+      router.replace(afterSignInPath(res.next_step, next));
+    } catch (caught) {
+      // End the Privy session after a failed exchange so another email can be tried.
+      setError(signinErrorMessage(caught));
+      try {
+        await logout();
+        exchanged.current = false;
+      } catch {
+        // Keep the attempt closed until the stored session can be cleared.
+      }
+      setStage("email");
+      setCode("");
+      setPending(false);
+    }
+  }, [
+    storedSessionCleared,
+    ready,
+    authenticated,
+    user,
+    createWallet,
+    refreshUser,
+    getAccessToken,
+    logout,
+    next,
+    router,
+  ]);
+
+  React.useEffect(() => {
+    void finishSignIn();
+  }, [finishSignIn]);
 
   async function onSendCode(event: React.FormEvent) {
     event.preventDefault();
@@ -154,6 +192,24 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
 
   const errorId = "signin-code-error";
 
+  if (setupFailed && authenticated) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PrivyError id={errorId} error="We couldn't finish setting up your account." />
+        <Button
+          type="button"
+          disabled={pending}
+          onClick={() => {
+            exchanged.current = false;
+            void finishSignIn();
+          }}
+        >
+          {pending ? "Signing you in…" : "Try again"}
+        </Button>
+      </div>
+    );
+  }
+
   if (stage === "email") {
     return (
       <form className="flex flex-col gap-4" onSubmit={onSendCode} noValidate>
@@ -174,7 +230,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
           type="submit"
           disabled={!isValidEmail(email) || pending || !ready || !storedSessionCleared}
         >
-          {pending ? "Sending…" : "Send code"}
+          {pending ? (authenticated ? "Signing you in…" : "Sending…") : "Send code"}
         </Button>
         <PrivyError id={errorId} error={error} />
       </form>
@@ -223,6 +279,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
           type="button"
           variant="ghost"
           size="sm"
+          disabled={pending}
           onClick={() => {
             setStage("email");
             setCode("");

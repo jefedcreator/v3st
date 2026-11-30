@@ -50,7 +50,7 @@ SEPOLIA_LIVE=1 yarn sepolia:smoke              # operator-only end-to-end journe
 Customer beta environment (`APP_STAGE=beta`):
 
 - `APP_CUSTOMER_CHAIN` — `testnet` for the local loopback chain, `basesepolia` for the live beta.
-- `PRIVY_MODE` — `simulated` for local development and CI. Use `sandbox` with a Privy development app for email-code sign-in. Set `PRIVY_APP_ID` and `PRIVY_VERIFICATION_KEY` and turn off the app's allowlist in the Privy dashboard.
+- `PRIVY_MODE` — `simulated` for local development and CI. Use `sandbox` with a Privy development app for email-code sign-in and embedded wallet creation. Set `PRIVY_APP_ID` and `PRIVY_VERIFICATION_KEY` from that app, allow the deployed HTTPS origin and enable Ethereum embedded wallets in the Privy dashboard.
 - `BASE_SEPOLIA_KEEPER_PRIVATE_KEY` — funds and runs the 300 s test-pool keeper that keeps Base Sepolia stand-in pools aligned (and supplies most testnet Earn fees).
 - `yarn sepolia:treasury --micro <amount>` — operator-only Base Sepolia treasury top-up.
 - `SEPOLIA_LIVE=1 APP_CUSTOMER_CHAIN=basesepolia yarn sepolia:customer-smoke` — operator-only live customer smoke (sign-in → fund → buy); exits non-zero unless the order completes and the DTO passes the customer-vocabulary leak check.
