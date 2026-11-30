@@ -4,7 +4,7 @@ import type { StockProfile } from "@/backend/content/stock-profiles";
 import { PageHeader } from "@/components/app/page-header";
 import { Button, CopyButton } from "@/primitives";
 import { moneyText } from "@/primitives/money-text";
-import type { AppChartDto, AppStockPriceDto } from "@/types/app";
+import type { AppChartDto, AppStockPriceDto, ChartRange } from "@/types/app";
 import { signInHref, stockHref } from "@/utils/app-paths";
 import { formatChangeBps, formatLagosDateTime } from "@/utils/format";
 
@@ -14,12 +14,14 @@ import { StockMark } from "./stock-mark";
 export function PublicStockPage({
   profile,
   price,
+  range,
   chart,
   shareUrl,
   signedIn,
 }: {
   profile: StockProfile & { ticker: string };
   price: AppStockPriceDto | null;
+  range: ChartRange;
   chart: AppChartDto | null;
   shareUrl: string;
   signedIn: boolean;
@@ -60,7 +62,7 @@ export function PublicStockPage({
           <p className="text-subtle text-sm">Price unavailable</p>
         )}
       </section>
-      {chart?.status === "ok" && <PriceChart range={chart.range} chart={chart} />}
+      <PriceChart range={range} chart={chart} />
       <section aria-label="About" className="flex flex-col gap-2">
         <h2 className="type-app-heading text-heading">About {profile.name}</h2>
         <p className="text-muted-foreground text-[15px] leading-relaxed">{profile.summary}</p>

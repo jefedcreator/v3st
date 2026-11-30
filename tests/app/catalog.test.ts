@@ -128,7 +128,7 @@ describe("customer catalog", () => {
     await expect(appCatalogService.canonicalSlug(older.id)).resolves.toBeNull();
     await expect(appCatalogService.canonicalSlug(retired.id)).resolves.toBeNull();
     await expect(appCatalogService.canonicalSlug(fixture.id)).resolves.toBeNull();
-    await expect(appCatalogService.publicMarket(fixture)).resolves.toBeNull();
+    await expect(appCatalogService.publicPrice(fixture)).resolves.toBeNull();
   });
 
   it("marks delayed and missing prices honestly", async () => {

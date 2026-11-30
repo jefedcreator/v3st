@@ -178,6 +178,21 @@ test("public stock pages have a company-specific share preview", async ({ page }
     images.push(png);
   }
   expect(images[0]?.equals(images[1]!)).toBe(false);
+
+  // The chart range lives in the URL and the share metadata describes it.
+  await page.getByRole("tab", { name: "1M" }).click();
+  await expect(page).toHaveURL("/stocks/apple?range=1M");
+  await expect(page).toHaveTitle("Apple (AAPL) · 1M · V3ST");
+  await expect(page.getByRole("tab", { name: "1M" })).toHaveAttribute("aria-selected", "true");
+  const ranged = `${origin}/stocks/apple?range=1M`;
+  const rangedHead = (await (await page.request.get(ranged)).text()).split("</head>")[0];
+  expect(rangedHead).toContain(`<link rel="canonical" href="${ranged}"`);
+  expect(rangedHead).toContain(`<meta property="og:image" content="${origin}/stocks/apple/og?range=1M"`);
+  const rangedImage = await page.request.get(`${origin}/stocks/apple/og?range=1M`);
+  expect(rangedImage.headers()["content-type"]).toBe("image/png");
+  expect((await page.request.get(`${origin}/stocks/apple/og?range=5Y`)).status()).toBe(422);
+  await page.getByRole("tab", { name: "1D" }).click();
+  await expect(page).toHaveURL("/stocks/apple");
   for (const path of ["/stocks/unknown-company", "/stocks/test-stock-a", "/stocks/test-stock-a/og"]) {
     expect((await page.request.get(path)).status()).toBe(404);
   }

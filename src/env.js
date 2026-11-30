@@ -22,6 +22,9 @@ export const env = createEnv({
     PAYSTACK_CASH_ENABLED: z.enum(["0", "1"]).default("0"),
     // Read-only HTTPS endpoint for Chainlink reference feeds on Base.
     CHAINLINK_SOURCE_RPC_URL: z.string().url().startsWith("https://").optional(),
+    // Twelve Data key for real stock chart history. Without it charts show
+    // V3ST's own recorded reference prices.
+    TWELVE_DATA_API_KEY: z.string().min(1).optional(),
     PAYCREST_SIM_WEBHOOK_SECRET: z.string().min(16).optional(),
     // HMAC key for the PostgreSQL rate limiter; raw client addresses are never stored.
     RATE_LIMIT_SECRET: z.string().min(32),
@@ -83,6 +86,7 @@ export const env = createEnv({
     PAYSTACK_SECRET_KEY: process.env.PAYSTACK_SECRET_KEY,
     PAYSTACK_CASH_ENABLED: process.env.PAYSTACK_CASH_ENABLED,
     CHAINLINK_SOURCE_RPC_URL: process.env.CHAINLINK_SOURCE_RPC_URL,
+    TWELVE_DATA_API_KEY: process.env.TWELVE_DATA_API_KEY,
     PAYCREST_SIM_WEBHOOK_SECRET: process.env.PAYCREST_SIM_WEBHOOK_SECRET,
     RATE_LIMIT_SECRET: process.env.RATE_LIMIT_SECRET,
     SENTRY_DSN: process.env.SENTRY_DSN,

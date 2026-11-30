@@ -157,8 +157,12 @@ export const readStockAlias = cache(async (id: string) =>
   catching("stock-alias", () => appCatalogService.canonicalSlug(id)),
 );
 
-export const readPublicStockMarket = cache(async (stock: Stock) =>
-  catching("public-stock-market", () => appCatalogService.publicMarket(stock)),
+export const readPublicStockPrice = cache(async (stock: Stock) =>
+  catching("public-stock-price", () => appCatalogService.publicPrice(stock)),
+);
+
+export const readPublicChart = cache(async (ticker: string, range: ChartRange, stockId: string | null) =>
+  catching<AppChartDto>("public-chart", () => appCatalogService.publicChart(ticker, range, stockId)),
 );
 
 export const readOrder = cache(async (user: AuthenticatedUser, id: string) =>

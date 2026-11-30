@@ -112,6 +112,9 @@ export type AppChartDto = {
   status: "ok" | "not_enough_data";
   points: { t: string; price_kobo: string }[];
   change_bps: number | null;
+  // market: exchange closes from the market data provider, in naira at today's
+  // rate. reference: V3ST's own recorded reference prices.
+  source: "market" | "reference";
 };
 
 // ---- Cash ----

@@ -71,6 +71,10 @@ Bank-transfer deposits use `pay_to`. A Paystack deposit that can accept payment 
 
 The stock directory links to `/stocks/[slug]`. Slugs come from the display names in the company profiles. Public companies have a share preview at `/stocks/[slug]/og`. Stock API and order requests still use the stock `id`. A catalog row can use its `id` for navigation when it has no `slug`.
 
+Stock pages keep the chart range in the URL: `/stocks/apple?range=1M`, one of `1D`, `1W`, `1M`, `3M`, `1Y` and `ALL`. `1D` is the default and is left out. The title, description, canonical URL and share card (`/stocks/[slug]/og?range=1M`) follow the range.
+
+Charts for public companies use real exchange history from Twelve Data (`TWELVE_DATA_API_KEY`), converted to naira at today's display rate, with `source: "market"`. Each range is cached for part of its length, from 15 minutes for `1D` to a day for `ALL`. Without a key, or when the provider fails, charts use V3ST's recorded reference prices with `source: "reference"`. Estimated companies (SpaceX) and test fixtures always use reference prices.
+
 | Route | Body / query | Data |
 | --- | --- | --- |
 | `GET /api/v1/app/stocks?q=&watchlist=true` | query | catalog list with prices in kobo |

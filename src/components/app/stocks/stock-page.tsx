@@ -24,23 +24,21 @@ import { WatchlistButton } from "./watchlist-button";
 // Sell open the trade modal; trading paused disables both.
 export function StockPage({
   stock: initial,
+  range,
   chart: initialChart,
   limits,
   shareUrl,
 }: {
   stock: AppStockDetailDto;
+  range: ChartRange;
   chart: AppChartDto | null;
   limits: MoneyLimits;
   shareUrl: string | null;
 }) {
   const now = useNow(60_000);
   const { data: stock } = useStockQuery(initial.id, initial);
-  const [range, setRange] = React.useState<ChartRange>("1D");
-  const chartQuery = useChartQuery(
-    stock.id,
-    range,
-    range === "1D" ? (initialChart ?? undefined) : undefined,
-  );
+  // The range comes from the URL; the server renders its chart.
+  const chartQuery = useChartQuery(stock.id, range, initialChart ?? undefined);
   const [documentOpen, setDocumentOpen] = React.useState(false);
 
   const caption = priceCaption(stock.price_status, stock.price_as_of, now);
@@ -74,7 +72,7 @@ export function StockPage({
         )}
         {caption !== null && <p className="text-subtle text-sm">{caption}</p>}
       </section>
-      <PriceChart range={range} chart={chartQuery.data ?? null} onRangeChange={setRange} />
+      <PriceChart range={range} chart={chartQuery.data ?? null} />
       <section aria-label="Your position" className="flex flex-col gap-1">
         <h2 className="type-app-heading text-heading">Your position</h2>
         {stock.your_position === null ? (

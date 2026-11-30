@@ -2,7 +2,8 @@ import type { Prisma, Stock } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
-import { PUBLIC_TICKERS, STOCK_PROFILES } from "@/backend/content/stock-profiles";
+import { PUBLIC_TICKERS, STOCK_PROFILES, type StockProfile } from "@/backend/content/stock-profiles";
+import { marketHistory } from "@/backend/integrations/twelve-data";
 import type { PublicTickerDto, PublicTickerRow } from "@/types/landing";
 import { WAD } from "@/backend/services/stocks/corporate-actions";
 import { coinbaseNav } from "@/backend/services/stocks/coinbase-nav";
@@ -25,15 +26,32 @@ import type { AppTrading, AppPriceStatus, AppStockRefDto, AppStockListItemDto, A
 
 export type { AppTrading, AppPriceStatus, AppStockRefDto, AppStockListItemDto, AppPositionSummaryDto, AppStockDetailDto, AppChartDto } from "@/types/app";
 
-function profileOf(stock: Stock) {
-  const ticker = stock.displayTicker;
+function profileFor(ticker: string | null): StockProfile | undefined {
   return ticker !== null && Object.hasOwn(STOCK_PROFILES, ticker) ? STOCK_PROFILES[ticker] : undefined;
+}
+
+function profileOf(stock: Stock) {
+  return profileFor(stock.displayTicker);
+}
+
+// The exchange symbol with real market history: public companies only, never
+// test fixtures or companies whose price is an estimate.
+function marketSymbol(ticker: string | null): string | null {
+  const profile = profileFor(ticker);
+  return profile?.logoPath && !profile.estimatedPrice ? ticker : null;
 }
 
 const listingOrder: Prisma.StockOrderByWithRelationInput[] = [
   { createdAt: "desc" },
   { id: "desc" },
 ];
+
+// The change is measured on the naira points the customer sees.
+function changeOf(points: { price_kobo: string }[]): number | null {
+  const firstKobo = BigInt(points[0]!.price_kobo);
+  const lastKobo = BigInt(points[points.length - 1]!.price_kobo);
+  return firstKobo === 0n ? null : Number(((lastKobo - firstKobo) * 10_000n) / firstKobo);
+}
 
 // Share price (micro-USD per share) recorded in a snapshot row.
 export function sharePriceFromSnapshot(
@@ -83,15 +101,17 @@ class AppCatalogService {
     return listing?.id === stock.id ? profile.slug : null;
   }
 
-  async publicMarket(stock: Stock): Promise<{ price: AppStockPriceDto; chart: AppChartDto } | null> {
+  async publicPrice(stock: Stock): Promise<AppStockPriceDto | null> {
     if (!this.inCatalog(stock) || !profileOf(stock)?.logoPath) return null;
-    const at = now();
-    const rate = await this.displayRate();
-    const [price, chart] = await Promise.all([
-      this.priceFields(stock, rate, at),
-      this.chartWithRate(stock.id, "1D", rate, at),
-    ]);
-    return { price, chart };
+    return this.priceFields(stock, await this.displayRate(), now());
+  }
+
+  // The chart on a public stock page and its share card. It needs no listing:
+  // market history is read by ticker, and a listing adds V3ST's snapshots as
+  // the fallback.
+  async publicChart(ticker: string, range: ChartRange, stockId: string | null): Promise<AppChartDto> {
+    if (!profileFor(ticker)?.logoPath) throw new NotFoundException("Stock not found");
+    return this.chartFor(stockId, marketSymbol(ticker), range, await this.displayRate(), now());
   }
 
   private async displayRate(): Promise<Rate | null> {
@@ -338,20 +358,35 @@ class AppCatalogService {
   }
 
   async chart(stockId: string, range: ChartRange): Promise<AppChartDto> {
-    const at = now();
-    const rate = await this.displayRate();
-    return this.chartWithRate(stockId, range, rate, at);
+    const stock = await db.stock.findUnique({ where: { id: stockId } });
+    const symbol = stock !== null && this.inCatalog(stock) ? marketSymbol(stock.displayTicker) : null;
+    return this.chartFor(stockId, symbol, range, await this.displayRate(), now());
   }
 
-  private async chartWithRate(
-    stockId: string,
+  // Real market history when the stock trades on an exchange and the provider
+  // answers; otherwise V3ST's own reference snapshots.
+  private async chartFor(
+    stockId: string | null,
+    symbol: string | null,
     range: ChartRange,
     rate: Rate | null,
     at: Date,
   ): Promise<AppChartDto> {
-    const series = await stockHistory.series(stockId, range, at);
-    if (series.length < 2 || rate === null) {
-      return { range, status: "not_enough_data", points: [], change_bps: null };
+    if (rate === null) return { range, status: "not_enough_data", points: [], change_bps: null, source: "reference" };
+    if (symbol !== null) {
+      const market = await marketHistory(symbol, range);
+      if (market !== null && market.length >= 2) {
+        // History is in dollars; it converts at today's rate.
+        const points = market.map((point) => ({
+          t: point.t.toISOString(),
+          price_kobo: toKobo(point.priceMicroUsd, rate).toString(),
+        }));
+        return { range, status: "ok", points, change_bps: changeOf(points), source: "market" };
+      }
+    }
+    const series = stockId === null ? [] : await stockHistory.series(stockId, range, at);
+    if (series.length < 2) {
+      return { range, status: "not_enough_data", points: [], change_bps: null, source: "reference" };
     }
     const points = series.map((point) => ({
       t: point.t.toISOString(),
@@ -360,12 +395,7 @@ class AppCatalogService {
         point.rate ?? rate,
       ).toString(),
     }));
-    // The change is measured on the naira points the customer sees.
-    const firstKobo = BigInt(points[0]!.price_kobo);
-    const lastKobo = BigInt(points[points.length - 1]!.price_kobo);
-    const changeBps =
-      firstKobo === 0n ? null : Number(((lastKobo - firstKobo) * 10_000n) / firstKobo);
-    return { range, status: "ok", points, change_bps: changeBps };
+    return { range, status: "ok", points, change_bps: changeOf(points), source: "reference" };
   }
 
   // Loaded lazily: the Earn service builds on this catalog, so a static import
