@@ -11,6 +11,24 @@ No setting or operator endpoint activates live providers or mainnet chains.
 
 ## Setup and evidence
 
+The stock deployment can extend the existing Base Sepolia cash deployment.
+Run `yarn sepolia:deploy --check` to verify the current manifest, Hydrex
+contracts and stock references before submitting any transactions. Run
+`yarn sepolia:deploy` from the directory containing the verified manifest to
+add the stocks and pools. The deployment keeps the settlement token, cash
+contracts and deployment ID from that manifest. The script records each pool
+after seeding. If a run stops after deploying the token but before seeding
+liquidity, pass `--resume-stock TICKER=0x…` with the unseeded token's address.
+
+For the hosted beta, apply the database migrations and run
+`yarn seed:beta --stocks-only` against its database. This imports the verified
+stock catalog and its initial reference prices. Set `APP_CUSTOMER_CHAIN=basesepolia`
+and provide the same manifest, RPC and test-only relayer to the app and the
+worker. Vercel can read the manifest from `BASE_SEPOLIA_MANIFEST_JSON`. It
+can read the execution account's `bytecode.object` from the Forge artifact
+through `BASE_SEPOLIA_EXECUTION_ACCOUNT_BYTECODE`. The worker refreshes the
+reference prices and advances orders. Both input files can stay out of Git.
+
 Keeper and treasury (Base Sepolia beta): fund the keeper with test ETH and test USDC from the Base Sepolia faucets and set `BASE_SEPOLIA_KEEPER_PRIVATE_KEY` (testnet-only key). The keeper runs every 300 s (`policy.app.keeper.slotSeconds`), one run at a time under the `stocks.align_test_pools` row in `worker_leases` (a crashed run's lease expires after 15 minutes), and trades the labelled test pools to keep stand-in prices aligned with their reference — on testnet, those keeper trades are also what generate most of the Earn fees customers see. Top up the USDC treasury with `yarn sepolia:treasury --micro <amount>` (operator-only, mints into the basesepolia treasury with the relayer's `managedMint`).
 
 Freshness: on Base Sepolia a reference price must be younger than **2 hours** to trade (`referenceUsable`); the trading and display windows are tracked separately, so a stale reference pauses new orders (customers see "Prices are updating") without hiding the last known price.

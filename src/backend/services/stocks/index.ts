@@ -1,14 +1,20 @@
 import type { Prisma, Stock } from "@/server/prisma";
 import { db } from "@/server/db";
 import type { StockDto } from "@/types/dto";
-import { fetchStocksPage } from "@/backend/services/stocks/base-stocks-client";
-import { standInFor, stockReference, type ReferenceStock } from "@/backend/services/stocks/reference";
+import { PUBLIC_TICKERS } from "@/backend/content/stock-profiles";
+import { fetchStocksCatalog } from "@/backend/services/stocks/base-stocks-client";
+import { coinbaseNav } from "@/backend/services/stocks/coinbase-nav";
+import { standInFor, type ReferenceStock } from "@/backend/services/stocks/reference";
 import { stockHistory } from "@/backend/services/stocks/history";
 import { ratesService } from "@/backend/services/rates";
 import type { Rate } from "@/utils/money";
 import { fromDbRaw, toDbRaw } from "@/utils/asset-units";
 import { BadRequestException, NotFoundException, UnprocessableEntityException } from "@/utils/exceptions";
 import { formatMinor } from "@/utils/money";
+
+type ReferenceQuote = Pick<ReferenceStock,
+  "assetKey" | "referencePriceMicroUsd" | "referenceBasis" | "referenceAsOf" | "multiplierWad"
+>;
 
 export function isTestnetStock(stock: Stock): boolean {
   return stock.chain === "testnet" && stock.networkId !== null;
@@ -84,24 +90,35 @@ class StockService {
     }
   }
 
-  // Pages the live Tokenized Stocks API to the last page, then updates reference
-  // prices in one transaction. Rows are matched by asset key and by
-  // provenance.standInFor (Base Sepolia stand-ins); rows are never created or
-  // enabled here. Any fetch/parse failure aborts before a single row is written, so
-  // a stale, missing or malformed response leaves the catalog unchanged.
-  async syncReference(): Promise<{ updated: number; skipped: number }> {
-    const stocks: ReferenceStock[] = [];
-    let next: string | null = null;
-    do {
-      const page = stockReference.parseLive(await fetchStocksPage(next));
-      stocks.push(...page.stocks);
-      next = page.next;
-    } while (next !== null);
+  async syncBetaReference(): Promise<void> {
+    const [references, otherStock] = await Promise.all([
+      coinbaseNav.read(PUBLIC_TICKERS),
+      db.stock.findFirst({
+        where: {
+          chain: "basesepolia",
+          enabled: true,
+          OR: [{ displayTicker: null }, { displayTicker: { notIn: [...PUBLIC_TICKERS] } }],
+        },
+        select: { id: true },
+      }),
+    ]);
+    await this.syncReference(references);
+    if (otherStock) {
+      const assetKeys = new Set(references.map((reference) => reference.assetKey));
+      const otherReferences = (await fetchStocksCatalog()).filter((reference) => !assetKeys.has(reference.assetKey));
+      await this.syncReference(otherReferences);
+    }
+  }
+
+  // Update prices together after obtaining the observations. Match existing rows
+  // by their asset key or their Base Sepolia stand-in's reference asset key.
+  async syncReference(observations?: readonly ReferenceQuote[]): Promise<{ updated: number; skipped: number }> {
+    const references = observations ?? await fetchStocksCatalog();
     let updated = 0;
     let skipped = 0;
     const updatedIds: string[] = [];
     await db.$transaction(async (tx) => {
-      for (const reference of stocks) {
+      for (const reference of references) {
         const data = {
           referencePriceMicroUsd: reference.referencePriceMicroUsd,
           referenceBasis: reference.referenceBasis,

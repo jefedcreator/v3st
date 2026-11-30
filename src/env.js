@@ -20,8 +20,7 @@ export const env = createEnv({
     SIMULATED_IDENTITY_SECRET: z.string().min(32),
     PAYSTACK_SECRET_KEY: paystackTestKeySchema.optional(),
     PAYSTACK_CASH_ENABLED: z.enum(["0", "1"]).default("0"),
-    // Read-only HTTPS endpoint for Chainlink's NGN / USD feed on Base mainnet. The
-    // ramp relays its rounds to the test network's feed mirror; it never signs there.
+    // Read-only HTTPS endpoint for Chainlink reference feeds on Base.
     CHAINLINK_SOURCE_RPC_URL: z.string().url().startsWith("https://").optional(),
     PAYCREST_SIM_WEBHOOK_SECRET: z.string().min(16).optional(),
     // HMAC key for the PostgreSQL rate limiter; raw client addresses are never stored.
@@ -34,6 +33,8 @@ export const env = createEnv({
       .regex(/^0x[0-9a-fA-F]{64}$/)
       .optional(),
     BASE_SEPOLIA_RPC_URL: z.string().url().optional(),
+    BASE_SEPOLIA_MANIFEST_JSON: z.string().min(1).optional(),
+    BASE_SEPOLIA_EXECUTION_ACCOUNT_BYTECODE: z.string().regex(/^0x(?:[a-fA-F0-9]{2})+$/).optional(),
     // Must be a fresh testnet-only relayer key, never the local test key and
     // never a key that has held mainnet funds.
     BASE_SEPOLIA_RELAYER_PRIVATE_KEY: z
@@ -89,6 +90,8 @@ export const env = createEnv({
     TESTNET_CHAIN_ID: process.env.TESTNET_CHAIN_ID,
     TESTNET_SIGNER_PRIVATE_KEY: process.env.TESTNET_SIGNER_PRIVATE_KEY,
     BASE_SEPOLIA_RPC_URL: process.env.BASE_SEPOLIA_RPC_URL,
+    BASE_SEPOLIA_MANIFEST_JSON: process.env.BASE_SEPOLIA_MANIFEST_JSON,
+    BASE_SEPOLIA_EXECUTION_ACCOUNT_BYTECODE: process.env.BASE_SEPOLIA_EXECUTION_ACCOUNT_BYTECODE,
     BASE_SEPOLIA_RELAYER_PRIVATE_KEY: process.env.BASE_SEPOLIA_RELAYER_PRIVATE_KEY,
     BASE_SEPOLIA_KEEPER_PRIVATE_KEY: process.env.BASE_SEPOLIA_KEEPER_PRIVATE_KEY,
     PRIVY_MODE: process.env.PRIVY_MODE,

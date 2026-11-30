@@ -22,7 +22,9 @@ useTestDatabase();
 
 const USDC = "0x0000000000000000000000000000000000000a01" as Address;
 const STOCK = "0x0000000000000000000000000000000000000a02" as Address;
+const NVDA = "0x0000000000000000000000000000000000000a03" as Address;
 const POOL = "0x0000000000000000000000000000000000000b01" as Address;
+const NVDA_POOL = "0x0000000000000000000000000000000000000b02" as Address;
 const ROUTER = "0x10Dcb20d06fbC1461D21D6b31E54042D656C67FC" as Address;
 const PM = "0xb7875b8Dc8f49c2D6BBb658905dBF88843B54Da8" as Address;
 const ACCOUNT = "0x0000000000000000000000000000000000000c01" as Address;
@@ -112,12 +114,14 @@ beforeAll(async () => {
     contracts: {
       TestSettlementToken: { address: USDC, abiHash: "00", codeHash: "aa" },
       StockTokenAAPL: { address: STOCK, abiHash: "00", codeHash: "bb" },
+      StockToken_NVDA: { address: NVDA, abiHash: "00", codeHash: "bb" },
     },
     external: {
       HydrexPoolDeployer: { address: "0x9cb57c3E31D50fa5c273eC0a5A51cF9cb3B127A7", codeHash: "cc" },
       HydrexPositionManager: { address: PM, codeHash: "dd" },
       HydrexSwapRouter: { address: ROUTER, codeHash: "ee" },
       HydrexPoolAAPL: { address: POOL, codeHash: "ff" },
+      HydrexPool_NVDA: { address: NVDA_POOL, codeHash: "ff" },
     },
     createdAt: new Date().toISOString(),
   });
@@ -222,6 +226,22 @@ afterAll(() => {
 });
 
 describe("hydrex actual spot adapter", () => {
+  it("quotes the pool for the stock in the request", async () => {
+    const pools: Address[] = [];
+    __setPoolReaderForTests(async (_chainId, pool) => {
+      pools.push(pool);
+      return { ...poolState, address: NVDA_POOL, token1: NVDA };
+    });
+    try {
+      const request = { ...buyRequest(), stockId: "stock-tNVDA", outputAsset: `basesepolia:84532:${NVDA}` };
+      const quote = await hydrexActualSpot.quote(request);
+      expect(quote.expectedOutput.asset).toBe(request.outputAsset);
+      expect(pools).toEqual([NVDA_POOL]);
+    } finally {
+      __setPoolReaderForTests(async () => poolState);
+    }
+  });
+
   it("prepares an exact approve plus exactInputSingle to the Hydrex router", async () => {
     const quote = await hydrexActualSpot.quote(buyRequest({ inputRaw: 1_000_000n, slippageBps: 50 }));
     expect(quote.minOutput.raw).toBe((quote.expectedOutput.raw * 9_950n) / 10_000n);

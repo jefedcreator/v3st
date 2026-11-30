@@ -70,7 +70,7 @@ export const handlers: Partial<Record<JobKind, (job: Job) => Promise<void>>> = {
     // Live reference sync runs only when Base Sepolia is configured; CI and the
     // local replica path keep the seeded reference data.
     if (!process.env.BASE_SEPOLIA_RPC_URL) return;
-    await stockService.syncReference();
+    await stockService.syncBetaReference();
   },
   "stocks.align_test_pools": async () => {
     await testPoolAligner.run();

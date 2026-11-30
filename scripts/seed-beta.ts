@@ -2,25 +2,27 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { assertBetaRuntime } from "../src/backend/integrations/beta-policy";
-import type { NetworkManifest } from "../src/backend/services/onchain/manifests";
+import { PUBLIC_TICKERS } from "../src/backend/content/stock-profiles";
+import { BASE_SEPOLIA_CHAIN_ID } from "../src/backend/integrations/onchain-policy";
+import { manifestFor, manifestPathFor, verifyManifest } from "../src/backend/services/onchain/manifests";
 import type { TestnetManifest } from "../src/backend/services/onchain/testnet";
-import { fetchStocksPage } from "../src/backend/services/stocks/base-stocks-client";
-import { stockReference } from "../src/backend/services/stocks/reference";
+import { fetchStocksCatalog } from "../src/backend/services/stocks/base-stocks-client";
+import { coinbaseNav } from "../src/backend/services/stocks/coinbase-nav";
+import type { ReferenceStock } from "../src/backend/services/stocks/reference";
 import { stockService } from "../src/backend/services/stocks";
 import { treasuryService } from "../src/backend/services/treasury";
 import { walletService } from "../src/backend/services/wallets";
 import type { Chain } from "../src/backend/services/wallets/chains";
-import { db } from "../src/server/db";
+import { db, withTx } from "../src/server/db";
 import { sha256Hex } from "../src/utils";
+import { toDbRaw } from "../src/utils/asset-units";
 
 function seedTokenAddress(symbol: string): string {
   return `0x${sha256Hex(`v3st:seed:${symbol}`).slice(0, 40)}`;
 }
 
-async function main(): Promise<void> {
-  assertBetaRuntime(process.env);
+async function seedLocalBeta(sepoliaManifestFile: string): Promise<void> {
   await walletService.ensureTreasuryWallets();
-  const sepoliaManifestFile = path.join(process.cwd(), ".testnet", "base-sepolia", "manifest.json");
   const opening: {
     treasuryMicroUsdc: Partial<Record<Chain, bigint>>;
     floatMicroUsd: bigint;
@@ -98,140 +100,163 @@ async function main(): Promise<void> {
       console.log(`seeded testnet catalog rows for deployment ${manifest.deploymentId}`);
     }
   }
-  if (existsSync(sepoliaManifestFile)) {
-    const manifest = JSON.parse(readFileSync(sepoliaManifestFile, "utf8")) as NetworkManifest;
-    const network = await db.onchainNetwork.upsert({
-      where: { deploymentId: manifest.deploymentId },
-      create: {
-        networkId: manifest.networkId,
-        chainId: manifest.chainId,
-        kind: manifest.integrationKind,
-        genesisHash: manifest.genesisHash,
-        deploymentId: manifest.deploymentId,
-        label: manifest.label,
-        rpcLoopback: false,
-      },
-      update: { networkId: manifest.networkId, genesisHash: manifest.genesisHash },
-    });
-    // Live asset key per ticker from the tokenized-stocks feed (`${T}c` rows).
-    const liveByTicker = new Map<string, string>();
-    let next: string | null = null;
-    do {
-      const page = stockReference.parseLive(await fetchStocksPage(next));
-      for (const token of page.stocks) {
-        const base = token.symbol.replace(/c$/, "");
-        if (!liveByTicker.has(base)) liveByTicker.set(base, token.assetKey);
-      }
-      next = page.next;
-    } while (next !== null);
+}
 
+async function main(): Promise<void> {
+  assertBetaRuntime(process.env);
+  const sepoliaManifestFile = manifestPathFor(BASE_SEPOLIA_CHAIN_ID);
+  const stocksOnly = process.argv.includes("--stocks-only");
+  const hasSepoliaManifest = existsSync(sepoliaManifestFile) || Boolean(process.env.BASE_SEPOLIA_MANIFEST_JSON);
+  if (stocksOnly && !hasSepoliaManifest) {
+    throw new Error("Base Sepolia stock deployment manifest is missing");
+  }
+  if (!stocksOnly) await seedLocalBeta(sepoliaManifestFile);
+
+  if (hasSepoliaManifest) {
+    const manifest = manifestFor(BASE_SEPOLIA_CHAIN_ID);
     const stockTokenEntries = Object.entries(manifest.contracts).filter(([name]) =>
       name.startsWith("StockToken_"),
     );
     if (stockTokenEntries.length === 0) {
-      throw new Error("Base Sepolia manifest has no StockToken_* entries");
+      if (stocksOnly) throw new Error("Base Sepolia manifest has no deployed stocks");
+      console.log("Beta seed complete");
+      return;
+    }
+    const verified = await verifyManifest(BASE_SEPOLIA_CHAIN_ID);
+    if (!verified.ok) throw new Error(`Base Sepolia deployment unavailable: ${verified.reason}`);
+    const tickers = stockTokenEntries.map(([name]) => name.slice("StockToken_".length));
+    type Quote = Pick<ReferenceStock,
+      "assetKey" | "referencePriceMicroUsd" | "referenceBasis" | "referenceAsOf" | "multiplierWad"
+    >;
+    const references = new Map<string, Quote>(
+      (await coinbaseNav.read(tickers)).map((reference) => [reference.ticker, reference]),
+    );
+    const otherTickers = tickers.filter((ticker) => !PUBLIC_TICKERS.includes(ticker));
+    if (otherTickers.length > 0) {
+      for (const reference of await fetchStocksCatalog()) {
+        const ticker = reference.symbol.replace(/c$/, "");
+        if (otherTickers.includes(ticker)) references.set(ticker, reference);
+      }
     }
     const positionManager = manifest.external.HydrexPositionManager;
-    if (!positionManager) {
-      throw new Error("Base Sepolia manifest is missing the Hydrex position manager");
+    const settlement = manifest.contracts.TestSettlementToken;
+    if (!positionManager || !settlement) {
+      throw new Error("Base Sepolia manifest is missing the settlement token or position manager");
     }
-    for (const [entryName, stockToken] of stockTokenEntries) {
-      const ticker = entryName.slice("StockToken_".length);
+    const stocks = stockTokenEntries.map(([name, token]) => {
+      const ticker = name.slice("StockToken_".length);
       const pool = manifest.external[`HydrexPool_${ticker}`];
-      if (!pool) {
-        throw new Error(`Base Sepolia manifest is missing HydrexPool_${ticker}`);
-      }
-      const liveAssetKey = liveByTicker.get(ticker);
-      if (!liveAssetKey) {
-        throw new Error(`The tokenized stocks feed has no ${ticker}c row; refusing to seed the stand-in`);
-      }
-      const stock = await db.stock.upsert({
-        where: { assetKey: `basesepolia:${manifest.chainId}:${stockToken.address.toLowerCase()}` },
+      const reference = references.get(ticker);
+      if (!pool || !reference) throw new Error(`Missing pool or price reference for ${ticker}`);
+      return { ticker, token, pool, reference };
+    });
+    await withTx(async (tx) => {
+      const network = await tx.onchainNetwork.upsert({
+        where: { deploymentId: manifest.deploymentId },
         create: {
-          symbol: `t${ticker}`,
-          displayTicker: ticker,
-          assetKey: `basesepolia:${manifest.chainId}:${stockToken.address.toLowerCase()}`,
-          name: `${ticker} (test token)`,
-          chain: "basesepolia",
-          networkId: network.id,
-          tokenAddress: stockToken.address,
-          decimals: 18,
-          enabled: true,
-          simPriceMicroUsdc: 0n,
-          simWeeklyEarningMicroPerShare: 0n,
-          provenance: {
-            integration_kind: "verified_provider_testnet",
-            network_id: manifest.networkId,
-            deployment_id: manifest.deploymentId,
-            standInFor: liveAssetKey,
-            hydrexPool: pool.address,
-          },
+          networkId: manifest.networkId,
+          chainId: manifest.chainId,
+          kind: manifest.integrationKind,
+          genesisHash: manifest.genesisHash,
+          deploymentId: manifest.deploymentId,
+          label: manifest.label,
+          rpcLoopback: false,
         },
-        update: {
-          displayTicker: ticker,
-          networkId: network.id,
-          provenance: {
-            integration_kind: "verified_provider_testnet",
-            network_id: manifest.networkId,
-            deployment_id: manifest.deploymentId,
-            standInFor: liveAssetKey,
-            hydrexPool: pool.address,
+        update: { networkId: manifest.networkId, genesisHash: manifest.genesisHash },
+      });
+      for (const { ticker, token: stockToken, pool, reference } of stocks) {
+        const provenance = {
+          integration_kind: "verified_provider_testnet",
+          network_id: manifest.networkId,
+          deployment_id: manifest.deploymentId,
+          standInFor: reference.assetKey,
+          hydrexPool: pool.address,
+        };
+        const referenceFields = {
+          referencePriceMicroUsd: reference.referencePriceMicroUsd,
+          referenceBasis: reference.referenceBasis,
+          referenceAsOf: reference.referenceAsOf,
+          multiplierWad: toDbRaw(reference.multiplierWad),
+        };
+        const stock = await tx.stock.upsert({
+          where: { assetKey: `basesepolia:${manifest.chainId}:${stockToken.address.toLowerCase()}` },
+          create: {
+            symbol: `t${ticker}`,
+            displayTicker: ticker,
+            assetKey: `basesepolia:${manifest.chainId}:${stockToken.address.toLowerCase()}`,
+            name: `${ticker} (test token)`,
+            chain: "basesepolia",
+            networkId: network.id,
+            tokenAddress: stockToken.address,
+            decimals: 18,
+            enabled: true,
+            simPriceMicroUsdc: 0n,
+            simWeeklyEarningMicroPerShare: 0n,
+            provenance,
+            ...referenceFields,
           },
-        },
-      });
-      await db.strategy.upsert({
-        where: { key: `hydrex-${ticker.toLowerCase()}-usdc-basesepolia-v2` },
-        create: {
-          providerId: "hydrex",
-          key: `hydrex-${ticker.toLowerCase()}-usdc-basesepolia-v2`,
-          name: `Hydrex t${ticker}/USDC liquidity (Base Sepolia)`,
-          version: "2.0.0",
-          disclosureVersion: "1.0.0",
-          inputAssets: [
-            `basesepolia:${manifest.chainId}:${manifest.contracts.TestSettlementToken!.address.toLowerCase()}`,
-            stock.assetKey!,
-          ],
-          receiptAsset: "receipt",
-          rewardAssets: [],
-          separateClaim: true,
-          maxUsdEquivalent: "1000000000000",
-          provenance: {
-            kind: "hydrex_nft",
-            chainId: manifest.chainId,
-            pool: pool.address,
-            positionManager: positionManager.address,
-            stockId: stock.id,
+          update: {
+            displayTicker: ticker,
+            networkId: network.id,
+            provenance,
+            ...referenceFields,
           },
-        },
-        update: {
-          provenance: {
-            kind: "hydrex_nft",
-            chainId: manifest.chainId,
-            pool: pool.address,
-            positionManager: positionManager.address,
-            stockId: stock.id,
+        });
+        console.log(`seeded Base Sepolia stand-in ${ticker}: stock ${stock.assetKey} pool ${pool.address}`);
+        if (stocksOnly) continue;
+        await tx.strategy.upsert({
+          where: { key: `hydrex-${ticker.toLowerCase()}-usdc-basesepolia-v2` },
+          create: {
+            providerId: "hydrex",
+            key: `hydrex-${ticker.toLowerCase()}-usdc-basesepolia-v2`,
+            name: `Hydrex t${ticker}/USDC liquidity (Base Sepolia)`,
+            version: "2.0.0",
+            disclosureVersion: "1.0.0",
+            inputAssets: [
+              `basesepolia:${manifest.chainId}:${settlement.address.toLowerCase()}`,
+              stock.assetKey!,
+            ],
+            receiptAsset: "receipt",
+            rewardAssets: [],
+            separateClaim: true,
+            maxUsdEquivalent: "1000000000000",
+            provenance: {
+              kind: "hydrex_nft",
+              chainId: manifest.chainId,
+              pool: pool.address,
+              positionManager: positionManager.address,
+              stockId: stock.id,
+            },
           },
-        },
-      });
-      console.log(`seeded Base Sepolia stand-in ${ticker}: stock ${stock.assetKey} pool ${pool.address}`);
-    }
-    // The v1 single-stock rows stay visible to existing holders but are no longer
-    // offered: the v2 catalog replaces them.
-    const legacyToken = manifest.contracts.StockTokenAAPL;
-    if (legacyToken) {
-      await db.stock.updateMany({
-        where: { assetKey: `basesepolia:${manifest.chainId}:${legacyToken.address.toLowerCase()}` },
-        data: { enabled: false },
-      });
-      await db.strategy.updateMany({
-        where: { key: "hydrex-aapl-usdc-basesepolia" },
-        data: { enabled: false },
-      });
-    }
+          update: {
+            provenance: {
+              kind: "hydrex_nft",
+              chainId: manifest.chainId,
+              pool: pool.address,
+              positionManager: positionManager.address,
+              stockId: stock.id,
+            },
+          },
+        });
+      }
+      // The v1 single-stock rows stay visible to existing holders but are no longer
+      // offered: the v2 catalog replaces them.
+      const legacyToken = manifest.contracts.StockTokenAAPL;
+      if (legacyToken && manifest.contracts.StockToken_AAPL) {
+        await tx.stock.updateMany({
+          where: { assetKey: `basesepolia:${manifest.chainId}:${legacyToken.address.toLowerCase()}` },
+          data: { enabled: false },
+        });
+        if (!stocksOnly) {
+          await tx.strategy.updateMany({
+            where: { key: "hydrex-aapl-usdc-basesepolia" },
+            data: { enabled: false },
+          });
+        }
+      }
+    });
   }
-  console.log(
-    "beta seed complete: treasury wallets, opening balances (base treasury 100000 USDC, yellowcard float 10000 USDC) and the TSTA/TSTB simulated catalog",
-  );
+  console.log(stocksOnly ? "Base Sepolia stock catalog seeded" : "Beta seed complete");
 }
 
 main()

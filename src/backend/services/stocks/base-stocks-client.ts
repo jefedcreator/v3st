@@ -1,4 +1,5 @@
 import { ALLOWED_REFERENCE_HOST } from "@/backend/integrations/onchain-policy";
+import { stockReference, type ReferenceStock } from "./reference";
 
 // The only mainnet read allowed in Phase A: Base's Tokenized Stocks API. GET only,
 // short timeout, no redirects, host pinned to the policy allowlist.
@@ -36,4 +37,15 @@ export async function fetchStocksPage(pageToken: string | null): Promise<unknown
   if (pageToken) url.searchParams.set("page_token", pageToken);
   const run = fetchOverride ?? defaultFetch;
   return run(url.toString());
+}
+
+export async function fetchStocksCatalog(): Promise<ReferenceStock[]> {
+  const stocks: ReferenceStock[] = [];
+  let next: string | null = null;
+  do {
+    const page = stockReference.parseLive(await fetchStocksPage(next));
+    stocks.push(...page.stocks);
+    next = page.next;
+  } while (next !== null);
+  return stocks;
 }

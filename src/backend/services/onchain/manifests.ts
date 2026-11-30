@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { Address, Hex } from "viem";
+import { z } from "zod";
 
 import { BASE_SEPOLIA_CHAIN_ID, TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
 import { sha256Hex } from "@/utils";
@@ -20,6 +21,35 @@ export type NetworkManifest = Omit<TestnetManifest, "integrationKind" | "mode"> 
   catalogVersion?: number;
 };
 
+const address = z.custom<Address>((value) => typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value));
+const hash = z.custom<Hex>((value) => typeof value === "string" && /^0x[0-9a-fA-F]{64}$/.test(value));
+const codeHash = z.string().regex(/^[0-9a-f]{64}$/i);
+const hostedManifest = z.object({
+  networkId: z.literal("basesepolia:84532"),
+  chainId: z.literal(BASE_SEPOLIA_CHAIN_ID),
+  genesisHash: hash,
+  deploymentId: z.string().min(1),
+  label: z.string(),
+  integrationKind: z.literal("verified_provider_testnet"),
+  mode: z.literal("sandbox"),
+  rpcUrl: z.string().url(),
+  relayerAddress: address,
+  contracts: z.record(z.object({ address, abiHash: z.string(), codeHash })),
+  external: z.record(z.object({ address, codeHash })),
+  deploymentBlock: z.string().optional(),
+  deploymentBlockHash: hash.optional(),
+  createdAt: z.string().datetime(),
+  catalogVersion: z.number().int().positive().optional(),
+});
+
+function readHostedManifest(value: string): NetworkManifest {
+  try {
+    return hostedManifest.parse(JSON.parse(value));
+  } catch {
+    throw new TestnetError("BASE_SEPOLIA_MANIFEST_JSON must contain a verified Base Sepolia manifest");
+  }
+}
+
 export function manifestPathFor(chainId: number): string {
   if (chainId === TESTNET_CHAIN_ID) return path.join(manifestDir(), "manifest.json");
   if (chainId === BASE_SEPOLIA_CHAIN_ID) return path.join(manifestDir(), "base-sepolia", "manifest.json");
@@ -33,6 +63,8 @@ export function manifestFor(chainId: number): NetworkManifest {
   }
   const file = manifestPathFor(chainId);
   if (!existsSync(file)) {
+    const hosted = process.env.BASE_SEPOLIA_MANIFEST_JSON;
+    if (hosted) return readHostedManifest(hosted);
     throw new TestnetError(`No manifest for chain ${chainId} at ${file}; run the network deploy script first`);
   }
   const manifest = JSON.parse(readFileSync(file, "utf8")) as NetworkManifest;

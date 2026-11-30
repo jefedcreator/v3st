@@ -1,12 +1,13 @@
-import { encodeDeployData, type Abi, type Address, type Hex } from "viem";
+import { encodeDeployData, parseAbi, type Abi, type Address, type Hex } from "viem";
 
 import { Prisma, type Wallet } from "@/server/prisma";
 import { db } from "@/server/db";
-import { TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
+import { BASE_SEPOLIA_CHAIN_ID, TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
 import { relayerOn } from "@/backend/services/onchain/chains";
 import { manifestFor, verifyManifest } from "@/backend/services/onchain/manifests";
 import { loadArtifact } from "@/backend/services/onchain/testnet";
 import { sendRelayerTransaction } from "@/backend/services/wallets/relayer-transactions";
+import { env } from "@/env";
 import { NotFoundException } from "@/utils/exceptions";
 
 export type ExecutionAccountRef = {
@@ -50,7 +51,10 @@ export const executionAccounts = {
       throw new NotFoundException(`Network unavailable: ${verified.reason}`, "NETWORK_UNHEALTHY");
     }
     const relayer = relayerOn(chainId);
-    const artifact = loadArtifact("TestExecutionAccount");
+    const bytecode = chainId === BASE_SEPOLIA_CHAIN_ID ? env.BASE_SEPOLIA_EXECUTION_ACCOUNT_BYTECODE : undefined;
+    const artifact = bytecode
+      ? { abi: parseAbi(["constructor(address owner_, address relayer_) payable"]), bytecode }
+      : loadArtifact("TestExecutionAccount");
     // The deployment is a stored, allocator-nonced relayer transaction keyed by
     // wallet and deployment: concurrent callers (the onboarding prepare job, a
     // deposit, a quote) converge on the same signed bytes and the same address.

@@ -83,10 +83,24 @@ class HydrexActualSpotAdapter implements SpotAdapter {
   async quote(input: QuoteRequest): Promise<ExecutionQuote> {
     assertActualContext(input.context);
     const chainId = input.context.chainId;
-    const pool = manifestEntry(chainId, "HydrexPoolAAPL");
-    const state = await readPoolOn(chainId, pool);
     const tokenIn = parseAssetKey(input.input.asset).address as Address;
     const tokenOut = parseAssetKey(input.outputAsset).address as Address;
+    const manifest = manifestFor(chainId);
+    const settlement = manifest.contracts.TestSettlementToken?.address.toLowerCase();
+    const inputAddress = tokenIn.toLowerCase();
+    const outputAddress = tokenOut.toLowerCase();
+    const stockAddress = inputAddress === settlement
+      ? outputAddress
+      : outputAddress === settlement ? inputAddress : null;
+    const stock = Object.entries(manifest.contracts).find(
+      ([name, entry]) =>
+        name.startsWith("StockToken") && entry.address.toLowerCase() === stockAddress,
+    );
+    const pool = stock ? manifest.external[stock[0].replace(/^StockToken/, "HydrexPool")]?.address : undefined;
+    if (!pool) {
+      throw new UnprocessableEntityException("No Hydrex pool for this asset pair", "STOCK_UNAVAILABLE");
+    }
+    const state = await readPoolOn(chainId, pool);
     // The pool must hold exactly this pair: quoteExactIn checks the input token, and
     // the output must be the pool's other token, or the swap would revert on chain.
     const other = tokenIn.toLowerCase() === state.token0.toLowerCase() ? state.token1 : state.token0;

@@ -16,7 +16,7 @@ import { sha256Hex } from "@/utils";
 
 export const TESTNET_CHAIN_ID = 31337;
 
-export type ContractArtifact = { abi: unknown; bytecode: string };
+export type ContractArtifact = { abi: unknown; bytecode: string; deployedBytecode?: string };
 
 export type TestnetManifest = {
   networkId: string;
@@ -260,12 +260,17 @@ export function loadArtifact(name: string): ContractArtifact {
       const raw = JSON.parse(readFileSync(candidate, "utf8")) as {
         abi: unknown;
         bytecode?: { object?: string } | string;
+        deployedBytecode?: { object?: string };
       };
       const bytecode = typeof raw.bytecode === "string" ? raw.bytecode : raw.bytecode?.object;
       if (!bytecode || bytecode === "0x") {
         throw new TestnetError(`Artifact ${name} has no bytecode; run forge build first`);
       }
-      return { abi: raw.abi, bytecode: bytecode.startsWith("0x") ? (bytecode) : `0x${bytecode}` };
+      return {
+        abi: raw.abi,
+        bytecode: bytecode.startsWith("0x") ? bytecode : `0x${bytecode}`,
+        deployedBytecode: raw.deployedBytecode?.object,
+      };
     }
   }
   throw new TestnetError(`Artifact ${name} not found; run forge build first`);
