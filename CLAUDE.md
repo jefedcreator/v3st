@@ -18,9 +18,9 @@ Instructions for Claude Code (and other AI assistants) working in this repositor
 
 - Never use optional/conditional object spread (e.g. `...(cond ? { key: val } : {})`, `...(cond && { key: val })`, `...(value ?? {})`) to conditionally or optionally include properties in an object literal. Use an `if` statement to assign the property (or build the object) instead.
 
-## Commit messages
+## Interacti Git commits
 
-- Never add "Co-Authored-By: Claude" or any variation of it (e.g. "Co-authored-by: Claude Code", "Generated with Claude Code", etc.) to commit messages.
+Follow the [Interacti Git commit rules](AGENTS.md#interacti-git-commits) before committing.
 
 ## Task planning
 

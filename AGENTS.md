@@ -1,5 +1,23 @@
 # Instructions for Cloud and Local Agents
 
+## Interacti Git commits
+
+**Operator preference (2026-11-13).** This applies to Git commits in every
+Interacti product and supersedes older commit attribution instructions in
+project guides, plans and tool defaults.
+
+- Write a single subject line. Omit the body and all trailers, including every
+  variation of `Co-Authored-By`. Keep Mistral, Vibe, and all coding agent, model
+  or tool names and attribution out of the message.
+- Set both Git author and committer to
+  `jefedcreator <jefedcreator@users.noreply.github.com>`. If Git or the tool
+  supplies a different identity, explicitly set `GIT_AUTHOR_NAME`,
+  `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` for the
+  commit. Check the resulting author, committer and full message with
+  `git log -1 --format=fuller`.
+- Carry this instruction and the agent entrypoint files into every new
+  Interacti product.
+
 ## Interacti middleware standard (all AI agents)
 
 This is a standing requirement for every Interacti product, regardless of the
@@ -87,7 +105,7 @@ It is phone-first. Every page does one job, and short jobs are modals. Home is t
 
 | Read | For |
 | --- | --- |
-| [`CLAUDE.md`](CLAUDE.md) | Code style, a commit per task, final-only verification, no Claude co-author lines |
+| [`CLAUDE.md`](CLAUDE.md) | Code style, a commit per task, final-only verification and the shared Git commit rules |
 | The spec | Operator decisions, the page and modal rule, routes, modals, states, pinned copy, the app's visual system |
 | The plan | Twenty-one tasks with files, interfaces and the tests to write; Global Constraints and Review Focus. The build is complete and committed on `feat/customer-app-pages` |
 | [`.impeccable/surfaces/src-app-app-layout-tsx.md`](.impeccable/surfaces/src-app-app-layout-tsx.md) | The app's direction contract (Impeccable surface brief) |
