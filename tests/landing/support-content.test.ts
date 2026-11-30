@@ -26,6 +26,9 @@ it("organizes support answers around the beta and avoids repeating the landing F
       expect(answer.trim()).not.toBe("");
       expect(landingQuestions).not.toContain(question.toLowerCase());
       expect(answer).not.toMatch(/\b(?:guaranteed|returns of|regulated by)\b/i);
+      // Beta sign-in is open to any verified email (PRODUCT.md on main), so
+      // support must not tell customers they need an invitation first.
+      expect(`${question} ${answer}`).not.toMatch(/\binvit\w*/i);
       expect(answer.replace(/\b(?:no|never) real money\b/gi, "")).not.toMatch(/\breal money\b/i);
       if (/\b(?:money|naira|withdraw\w*|payout\w*)\b/i.test(answer)) {
         expect(group.intro).toContain("test money");

@@ -232,11 +232,11 @@ export const SUPPORT: {
       items: [
         {
           question: "Where do I sign up for the waitlist?",
-          answer: "Use the waitlist form to leave your email address for a beta invitation.",
+          answer: "Use the waitlist form to leave your email address and hear about the beta as it grows.",
         },
         {
-          question: "How do I sign in after an invitation?",
-          answer: "Open Sign in, enter the email address you joined with, and follow the prompts to continue.",
+          question: "How do I sign in to the beta?",
+          answer: "Open Sign in, enter your email address, and follow the prompts to continue.",
         },
         {
           question: "What if my sign-in code doesn't arrive?",
