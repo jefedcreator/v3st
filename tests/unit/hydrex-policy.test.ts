@@ -1,13 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
 
 import { hydrexPositionManagerABI, hydrexSwapRouterABI } from "@hydrexfi/hydrex-sdk";
 import { decodeFunctionData, encodeAbiParameters, encodeFunctionData, type Abi, type Address } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { __setRpcTransportForTests } from "@/backend/services/onchain/chains";
-import { manifestDir } from "@/backend/services/onchain/testnet";
 import {
   HYDREX_ACTUAL_VERSION,
   __setPoolReaderForTests,
@@ -23,6 +20,7 @@ import { db } from "@/server/db";
 
 import { useTestDatabase } from "../helpers/db";
 import { makeUserWithWallets } from "../helpers/factories";
+import { writeIsolatedSepoliaManifest } from "../helpers/sepolia-manifest";
 
 useTestDatabase();
 
@@ -52,6 +50,7 @@ let user: { id: string };
 let walletId: string;
 let spotOpId: string;
 let strategyOpId: string;
+let restoreManifest: (() => void) | undefined;
 
 function sepoliaContext(): QuoteRequest["context"] {
   return {
@@ -122,33 +121,28 @@ function fakeBlock() {
 
 beforeAll(async () => {
   process.env.BASE_SEPOLIA_RPC_URL = "https://sepolia.base.org";
-  const dir = path.join(manifestDir(), "base-sepolia");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    path.join(dir, "manifest.json"),
-    JSON.stringify({
-      networkId: "basesepolia:84532",
-      chainId: 84532,
-      genesisHash: `0x${"00".repeat(32)}`,
-      deploymentId: DEPLOYMENT_ID,
-      label: "fixture",
-      integrationKind: "verified_provider_testnet",
-      mode: "sandbox",
-      rpcUrl: "https://sepolia.base.org",
-      relayerAddress: ACCOUNT,
-      contracts: {
-        TestSettlementToken: { address: USDC, abiHash: "00", codeHash: "aa" },
-        StockTokenAAPL: { address: STOCK, abiHash: "00", codeHash: "bb" },
-      },
-      external: {
-        HydrexPoolDeployer: { address: DEPLOYER, codeHash: "cc" },
-        HydrexPositionManager: { address: PM, codeHash: "dd" },
-        HydrexSwapRouter: { address: ROUTER, codeHash: "ee" },
-        HydrexPoolAAPL: { address: POOL, codeHash: "ff" },
-      },
-      createdAt: new Date().toISOString(),
-    }),
-  );
+  restoreManifest = writeIsolatedSepoliaManifest({
+    networkId: "basesepolia:84532",
+    chainId: 84532,
+    genesisHash: `0x${"00".repeat(32)}`,
+    deploymentId: DEPLOYMENT_ID,
+    label: "fixture",
+    integrationKind: "verified_provider_testnet",
+    mode: "sandbox",
+    rpcUrl: "https://sepolia.base.org",
+    relayerAddress: ACCOUNT,
+    contracts: {
+      TestSettlementToken: { address: USDC, abiHash: "00", codeHash: "aa" },
+      StockTokenAAPL: { address: STOCK, abiHash: "00", codeHash: "bb" },
+    },
+    external: {
+      HydrexPoolDeployer: { address: DEPLOYER, codeHash: "cc" },
+      HydrexPositionManager: { address: PM, codeHash: "dd" },
+      HydrexSwapRouter: { address: ROUTER, codeHash: "ee" },
+      HydrexPoolAAPL: { address: POOL, codeHash: "ff" },
+    },
+    createdAt: new Date().toISOString(),
+  });
   __setPoolReaderForTests(async () => poolState);
   __setRpcTransportForTests(async (_url, _chainId, method) => {
     if (method === "eth_chainId") return "0x14a34";
@@ -171,6 +165,7 @@ beforeAll(async () => {
 afterAll(() => {
   __setRpcTransportForTests(null);
   delete process.env.BASE_SEPOLIA_RPC_URL;
+  restoreManifest?.();
 });
 
 beforeEach(async () => {
