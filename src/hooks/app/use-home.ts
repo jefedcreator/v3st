@@ -15,11 +15,11 @@ export function useHomeQuery(initial: AppHomeDto) {
   });
 }
 
-export function useActivityPreviewQuery(initial: AppActivityPageDto) {
+export function useActivityPreviewQuery(initial: AppActivityPageDto | null) {
   return useQuery({
     queryKey: [...appKeys.activityPreview],
     queryFn: () => appApi.activity.list({ limit: 10 }),
-    initialData: initial,
+    initialData: initial ?? undefined,
   });
 }
 

@@ -9,7 +9,15 @@ import { NowMarker } from "./now-marker";
 
 // The money line: a 2px signal spine in a 44px gutter, dashed above the Now
 // marker and solid below it, with Coming up above and Earlier below.
-export function MoneyLine({ model, complete }: { model: MoneyLineModel; complete: boolean }) {
+export function MoneyLine({
+  model,
+  complete,
+  activityMessage,
+}: {
+  model: MoneyLineModel;
+  complete: boolean;
+  activityMessage: string | null;
+}) {
   const empty = model.upcoming.length === 0 && model.earlier.length === 0;
   return (
     <section aria-labelledby="money-line-heading" className="flex flex-col">
@@ -30,7 +38,7 @@ export function MoneyLine({ model, complete }: { model: MoneyLineModel; complete
           </AnimatePresence>
         </ul>
         {/* What comes next sits above Now; the Add money pill is right above. */}
-        {empty && complete && (
+        {empty && complete && activityMessage === null && (
           <p className="text-muted-foreground pb-3 text-sm">Add money to get started.</p>
         )}
       </div>
@@ -45,7 +53,10 @@ export function MoneyLine({ model, complete }: { model: MoneyLineModel; complete
             ))}
           </AnimatePresence>
         </ul>
-        {model.earlier.length === 0 && (
+        {activityMessage !== null && (
+          <p role="status" className="text-muted-foreground pb-3 text-sm">{activityMessage}</p>
+        )}
+        {activityMessage === null && model.earlier.length === 0 && (
           <p className="text-muted-foreground pb-3 text-sm">Your first transfer will show up here.</p>
         )}
       </div>

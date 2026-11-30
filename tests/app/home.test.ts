@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { GET as homeGET } from "@/app/api/v1/app/home/route";
 import { GET as holdingsGET } from "@/app/api/v1/app/holdings/route";
@@ -9,10 +9,13 @@ import type { AppHomeDto } from "@/types/app";
 import type { AppHoldingDto } from "@/types/app";
 import type { AppOrderPreviewDto } from "@/types/app";
 import { now } from "@/backend/clock";
+import { appActivityService } from "@/backend/services/app/activity";
+import { authService } from "@/backend/services/auth";
 import { lagosWeek } from "@/backend/services/jobs/schedule";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
 import { db, withTx } from "@/server/db";
+import { readHome } from "@/server/app/reads";
 import type { Stock } from "@/server/prisma";
 import { toDbRaw } from "@/utils/asset-units";
 
@@ -86,6 +89,21 @@ async function getHome(cookie: string): Promise<AppHomeDto> {
 }
 
 describe("customer home and holdings", () => {
+  it("loads home when the activity preview fails", async () => {
+    const { userId } = await signInCustomer("home-activity-error@v3st.test");
+    const session = await db.session.findFirstOrThrow({ where: { userId } });
+    const user = await authService.authenticate(session.sessionToken);
+    const activity = vi.spyOn(appActivityService, "list")
+      .mockRejectedValueOnce(new Error("Activity read failed"));
+    try {
+      const read = await readHome(user);
+      expect(read?.home.beta.test_money).toBe(true);
+      expect(read?.activity).toBeNull();
+    } finally {
+      activity.mockRestore();
+    }
+  });
+
   it("values a holding at its last known price, marked delayed", async () => {
     setNow("2026-11-17T09:00:00Z");
     const { cookie } = await signInCustomer("home1@v3st.test");

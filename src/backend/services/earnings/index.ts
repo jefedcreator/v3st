@@ -153,7 +153,10 @@ class EarningsService {
       ngnRate = null;
     }
     const orderIds = rows.map((r) => r.payoutOrderId).filter((id): id is string => id !== null);
-    const orders = await db.rampOrder.findMany({ where: { id: { in: orderIds } } });
+    const orders = await db.rampOrder.findMany({
+      where: { id: { in: orderIds } },
+      select: { id: true, status: true },
+    });
     const orderStatus = new Map(orders.map((o) => [o.id, o.status]));
     const tradeIds = rows.map((r) => r.reinvestTradeId).filter((id): id is string => id !== null);
     const trades = await db.tradeOrder.findMany({ where: { id: { in: tradeIds } } });

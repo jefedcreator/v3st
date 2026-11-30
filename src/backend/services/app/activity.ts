@@ -144,7 +144,18 @@ class AppActivityService {
       select: { depositOrderId: true },
     });
     const referenced = new Set(orders.map((o) => o.depositOrderId!));
-    const rows = await db.rampOrder.findMany({ where: { userId, kind: "deposit" } });
+    const rows = await db.rampOrder.findMany({
+      where: { userId, kind: "deposit" },
+      select: {
+        id: true,
+        status: true,
+        holdReason: true,
+        provider: true,
+        failureReason: true,
+        ngnAmount: true,
+        createdAt: true,
+      },
+    });
     return rows
       .filter((order) => !referenced.has(order.id))
       .map((order) => {
@@ -164,7 +175,19 @@ class AppActivityService {
   }
 
   private async withdrawalRows(userId: string): Promise<ActivityRow[]> {
-    const rows = await db.rampOrder.findMany({ where: { userId, kind: { in: ["withdrawal", "earnings_payout"] } } });
+    const rows = await db.rampOrder.findMany({
+      where: { userId, kind: { in: ["withdrawal", "earnings_payout"] } },
+      select: {
+        id: true,
+        kind: true,
+        status: true,
+        destBankName: true,
+        destAccountNumber: true,
+        destAccountName: true,
+        ngnAmount: true,
+        createdAt: true,
+      },
+    });
     const active = await bankAccountService.getActiveRow(userId);
     return rows.map((order) => {
       const to: AppBankAccountDto = {
@@ -198,7 +221,10 @@ class AppActivityService {
         ? await db.investment.findUnique({ where: { id: order.investmentId } })
         : null;
       const deposit = order.depositOrderId
-        ? await db.rampOrder.findUnique({ where: { id: order.depositOrderId } })
+        ? await db.rampOrder.findUnique({
+            where: { id: order.depositOrderId },
+            select: { status: true, updatedAt: true },
+          })
         : null;
       const view = orderView(order, investment, deposit, stock);
       const buy = order.side === "buy";
@@ -477,7 +503,10 @@ class AppActivityService {
       ? await db.investment.findUnique({ where: { id: order.investmentId } })
       : null;
     const deposit = order.depositOrderId
-      ? await db.rampOrder.findUnique({ where: { id: order.depositOrderId } })
+      ? await db.rampOrder.findUnique({
+          where: { id: order.depositOrderId },
+          select: { status: true, updatedAt: true },
+        })
       : null;
     const view = orderView(order, investment, deposit, stock);
     const buy = order.side === "buy";

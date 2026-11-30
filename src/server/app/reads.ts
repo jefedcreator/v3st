@@ -107,14 +107,13 @@ export const readBanks = cache(
 );
 
 export const readHome = cache(
-  async (
-    user: AuthenticatedUser,
-  ): Promise<{ home: Awaited<ReturnType<typeof appHomeService.get>>; activity: AppActivityPageDto } | null> =>
-    catching("home", async () => {
-      const home = await appHomeService.get(user.id);
-      const activity = await appActivityService.list(user.id, { limit: 10 });
-      return { home, activity };
-    }),
+  async (user: AuthenticatedUser) => {
+    const [home, activity] = await Promise.all([
+      catching("home", () => appHomeService.get(user.id)),
+      catching("home-activity", () => appActivityService.list(user.id, { limit: 10 })),
+    ]);
+    return home === null ? null : { home, activity };
+  },
 );
 
 export const readStocks = cache(

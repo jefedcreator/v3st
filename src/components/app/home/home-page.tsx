@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { AppApiError } from "@/utils/app-api";
 import type { AppActivityPageDto, AppHomeDto } from "@/types/app";
 import type { MoneyLimits } from "@/types/app-ui";
 import { useOnboardingComplete } from "@/components/app/app-providers";
@@ -21,22 +22,29 @@ export function HomePage({
   limits,
 }: {
   home: AppHomeDto;
-  activity: AppActivityPageDto;
+  activity: AppActivityPageDto | null;
   limits: MoneyLimits;
 }) {
   const complete = useOnboardingComplete();
   const { data: homeData } = useHomeQuery(home);
-  const { data: activityData } = useActivityPreviewQuery(activity);
+  const { data: activityData, error: activityError } = useActivityPreviewQuery(activity);
   const now = useNow(60_000);
   const [addOpen, setAddOpen] = React.useState(false);
-  const deadlines = useTransferDeadlines(activityData.items);
-  const model = buildMoneyLine(homeData, activityData.items, now, limits.minPayoutKobo, deadlines);
+  const items = activityData?.items ?? [];
+  const deadlines = useTransferDeadlines(items);
+  const model = buildMoneyLine(homeData, items, now, limits.minPayoutKobo, deadlines);
+  let activityMessage: string | null = null;
+  if (activityData === undefined) {
+    if (activityError === null) activityMessage = "Loading your activity…";
+    else if (activityError instanceof AppApiError) activityMessage = activityError.message;
+    else activityMessage = "We couldn't load your activity.";
+  }
 
   return (
     <div className="flex flex-col gap-6">
       <h1 className="sr-only">Home</h1>
       <TotalBand home={homeData} onAddMoney={() => setAddOpen(true)} />
-      <MoneyLine model={model} complete={complete} />
+      <MoneyLine model={model} complete={complete} activityMessage={activityMessage} />
       <HoldingsList home={homeData} />
       <AddMoneyDialog open={addOpen} onOpenChange={setAddOpen} limits={limits} />
     </div>

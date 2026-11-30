@@ -25,7 +25,9 @@ import type { AppCashDto, AppPayToDto, AppDepositDto, AppBankDto, AppBankAccount
 
 export type { AppCashDto, AppPayToDto, AppDepositDto, AppBankDto, AppBankAccountDto, AppWithdrawalPreviewDto, AppWithdrawalDto } from "@/types/app";
 
-export function depositProgress(order: RampOrder): { status: AppProgress; title: string } {
+export function depositProgress(
+  order: Pick<RampOrder, "holdReason" | "status" | "provider" | "failureReason">,
+): { status: AppProgress; title: string } {
   if (order.holdReason) {
     return { status: "action_needed", title: "We need to check this transfer" };
   }
@@ -55,7 +57,7 @@ export function depositProgress(order: RampOrder): { status: AppProgress; title:
 }
 
 export function withdrawalProgress(
-  order: RampOrder,
+  order: Pick<RampOrder, "status">,
   bank: AppBankAccountDto,
 ): { status: AppProgress; title: string } {
   switch (order.status) {

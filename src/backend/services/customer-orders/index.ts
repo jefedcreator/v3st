@@ -1,4 +1,4 @@
-import type { CustomerOrder, CustomerOrderPreview, Investment, Prisma, RampOrder } from "@/server/prisma";
+import type { CustomerOrder, CustomerOrderPreview, Prisma } from "@/server/prisma";
 import { db, lockRows, withTx, type Tx } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
@@ -428,10 +428,7 @@ class CustomerOrderService {
     });
   }
 
-  async load(
-    userId: string,
-    orderId: string,
-  ): Promise<{ order: CustomerOrder; investment: Investment | null; deposit: RampOrder | null }> {
+  async load(userId: string, orderId: string) {
     const order = await db.customerOrder.findUnique({ where: { id: orderId } });
     if (order?.userId !== userId) {
       throw new NotFoundException("Order not found");
@@ -440,7 +437,19 @@ class CustomerOrderService {
       ? await db.investment.findUnique({ where: { id: order.investmentId } })
       : null;
     const deposit = order.depositOrderId
-      ? await db.rampOrder.findUnique({ where: { id: order.depositOrderId } })
+      ? await db.rampOrder.findUnique({
+          where: { id: order.depositOrderId },
+          select: {
+            status: true,
+            updatedAt: true,
+            payToBankName: true,
+            payToAccountNumber: true,
+            payToAccountName: true,
+            payToReference: true,
+            ngnAmount: true,
+            expiresAt: true,
+          },
+        })
       : null;
     return { order, investment, deposit };
   }

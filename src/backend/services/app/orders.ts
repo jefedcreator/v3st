@@ -55,7 +55,7 @@ export function orderSharesRaw(order: CustomerOrder, investment: Investment | nu
 export function orderView(
   order: CustomerOrder,
   investment: Investment | null,
-  deposit: RampOrder | null,
+  deposit: Pick<RampOrder, "status" | "updatedAt"> | null,
   stock: Stock,
 ): Pick<AppOrderDto, "status" | "title" | "detail" | "can_cancel" | "timeline"> {
   const name = appCatalogService.stockRef(stock).name;
