@@ -160,7 +160,11 @@ test("public stock pages have a company-specific share preview", async ({ page }
   const origin = new URL(page.url()).origin;
 
   const images = [];
-  const companies: [string, string][] = [["apple", "Apple (AAPL)"], ["alphabet-google", "Alphabet (Google) (GOOGL)"]];
+  const companies: [string, string][] = [
+    ["apple", "Apple (AAPL)"],
+    ["alphabet-google", "Alphabet (Google) (GOOGL)"],
+    ["amazon", "Amazon (AMZN)"],
+  ];
   for (const [slug, title] of companies) {
     const url = `${origin}/stocks/${slug}`;
     // The card is served from the API, beside the stock data routes.
@@ -211,6 +215,7 @@ test("public stock pages have a company-specific share preview", async ({ page }
 
     const landscape = await page.request.get(`${og}?format=landscape`);
     expect(landscape.ok()).toBe(true);
+    expect(landscape.headers()["content-type"]).toBe("image/png");
     const wide = await landscape.body();
     expect([wide.readUInt32BE(16), wide.readUInt32BE(20)]).toEqual([1200, 630]);
     images.push(png);

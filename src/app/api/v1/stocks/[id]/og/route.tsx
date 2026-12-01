@@ -20,8 +20,9 @@ import {
 import { CHART_RANGE_PERIODS } from "@/utils/chart-range";
 import { NotFoundException } from "@/utils/exceptions";
 
-const stockSlugPathSchema = z.object({
-  slug: z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+// The image route uses a company slug in the shared [id] segment.
+const stockCardPathSchema = z.object({
+  id: z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 }).strict();
 
 const stockCardQuerySchema = chartQuerySchema.extend({
@@ -31,7 +32,7 @@ const stockCardQuerySchema = chartQuerySchema.extend({
 
 type StockCardQuery = z.infer<typeof stockCardQuerySchema>;
 
-type StockSlugPath = z.infer<typeof stockSlugPathSchema>;
+type StockCardPath = z.infer<typeof stockCardPathSchema>;
 
 const LOGO_SIZE = 64;
 // Every value below is in the units of whichever card is drawn: the landscape
@@ -65,12 +66,11 @@ async function logoDataUri(logoPath: string, origin: string): Promise<string | n
   }
 }
 
-export const GET = withMiddleware<null, StockSlugPath, StockCardQuery>(
+export const GET = withMiddleware<null, StockCardPath, StockCardQuery>(
   async (request) => {
-    const profile = stockProfileBySlug(request.params!.slug);
+    const profile = stockProfileBySlug(request.params!.id);
     if (!profile?.logoPath) throw new NotFoundException("Stock not found");
     const { range, format } = request.query!;
-    // Landscape unless asked otherwise: the no-switch form is already cached.
     const landscape = format !== undefined;
     const listing = await readStockListing(profile.ticker);
     const [logo, chart, price] = await Promise.all([
@@ -194,6 +194,6 @@ export const GET = withMiddleware<null, StockSlugPath, StockCardQuery>(
       headers: { "Cache-Control": "public, max-age=900, s-maxage=3600" },
     });
   },
-  [pathParamValidatorMiddleware(stockSlugPathSchema), queryValidatorMiddleware(stockCardQuerySchema)],
+  [pathParamValidatorMiddleware(stockCardPathSchema), queryValidatorMiddleware(stockCardQuerySchema)],
   { audience: "customer" },
 );
