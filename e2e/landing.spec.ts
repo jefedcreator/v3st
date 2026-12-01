@@ -160,15 +160,41 @@ test("public stock pages have a company-specific share preview", async ({ page }
   const origin = new URL(page.url()).origin;
 
   const images = [];
-  for (const [slug, title] of [["apple", "Apple (AAPL)"], ["alphabet-google", "Alphabet (Google) (GOOGL)"]]) {
+  const companies: [string, string][] = [["apple", "Apple (AAPL)"], ["alphabet-google", "Alphabet (Google) (GOOGL)"]];
+  for (const [slug, title] of companies) {
     const url = `${origin}/stocks/${slug}`;
     const shared = await page.request.get(url, { headers: { "User-Agent": "Twitterbot" } });
     expect(shared.status()).toBe(200);
-    const head = (await shared.text()).split("</head>")[0];
+    const html = await shared.text();
+    const head = html.split("</head>")[0];
     expect(head).toContain(`<link rel="canonical" href="${url}"`);
     expect(head).toContain(`<meta property="og:title" content="${title} · V3ST"`);
     expect(head).toContain(`<meta property="og:image" content="${url}/og"`);
-    expect(head).toContain(`<meta name="twitter:card" content="summary_large_image"`);
+    expect(head).toContain('<meta property="og:image:width" content="1200"');
+    expect(head).toContain('<meta property="og:image:height" content="630"');
+    expect(head).toContain(`<meta property="og:image:alt" content="${title} price over`);
+    expect(head).toContain('<meta property="og:site_name" content="V3ST"');
+    expect(head).toContain('<meta property="og:locale" content="en_NG"');
+    expect(head).toContain('<meta property="og:type" content="website"');
+    expect(head).toContain(`<meta property="og:url" content="${url}"`);
+    expect(head).toContain('<meta name="twitter:card" content="summary_large_image"');
+    expect(head).toContain(`<meta name="twitter:title" content="${title} · V3ST"`);
+    expect(head).toContain(`<meta name="twitter:image" content="${url}/og"`);
+
+    // A stock result for search engines: the company, and its figures only
+    // when the page has some, never a made-up ₦0.
+    const ld = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    expect(ld).not.toBeNull();
+    const data = JSON.parse(ld![1]!) as {
+      "@type": string;
+      name: string;
+      tickerSymbol: string;
+      url: string;
+      additionalProperty?: { name: string; value: string }[];
+    };
+    expect(data).toMatchObject({ "@type": "Corporation", url });
+    expect(data.name).toBe(title.replace(/ \([A-Z]+\)$/, ""));
+    expect(data.tickerSymbol).toBe(title.match(/\(([A-Z]+)\)$/)![1]);
 
     const image = await page.request.get(`${url}/og`);
     expect(image.ok()).toBe(true);
@@ -186,9 +212,13 @@ test("public stock pages have a company-specific share preview", async ({ page }
   await expect(page.getByRole("tab", { name: "1M" })).toHaveAttribute("aria-selected", "true");
   const ranged = `${origin}/stocks/apple?range=1M`;
   const rangedPage = await page.request.get(ranged, { headers: { "User-Agent": "Twitterbot" } });
-  const rangedHead = (await rangedPage.text()).split("</head>")[0];
+  const rangedHtml = await rangedPage.text();
+  const rangedHead = rangedHtml.split("</head>")[0];
   expect(rangedHead).toContain(`<link rel="canonical" href="${ranged}"`);
   expect(rangedHead).toContain(`<meta property="og:image" content="${origin}/stocks/apple/og?range=1M"`);
+  expect(rangedHead).toContain('<meta property="og:title" content="Apple (AAPL) · 1M · V3ST"');
+  expect(rangedHead).toContain("over the past month");
+  expect(rangedHtml).toContain(`"url":"${origin}/stocks/apple?range=1M"`);
   const rangedImage = await page.request.get(`${origin}/stocks/apple/og?range=1M`);
   expect(rangedImage.headers()["content-type"]).toBe("image/png");
   expect((await page.request.get(`${origin}/stocks/apple/og?range=5Y`)).status()).toBe(422);

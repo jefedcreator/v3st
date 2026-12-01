@@ -17,6 +17,7 @@ export function PublicStockPage({
   range,
   chart,
   shareUrl,
+  jsonLd,
   signedIn,
 }: {
   profile: StockProfile & { ticker: string };
@@ -24,12 +25,17 @@ export function PublicStockPage({
   range: ChartRange;
   chart: AppChartDto | null;
   shareUrl: string;
+  jsonLd: object;
   signedIn: boolean;
 }) {
   const hasPrice = price?.price_kobo != null;
   const change = price?.change_24h_bps ?? null;
   return (
     <article className="flex flex-col gap-6 pt-4">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
+      />
       <PageHeader
         title={profile.name}
         back={signedIn ? { href: "/stocks", label: "Stocks" } : { href: "/#stocks", label: "All companies" }}

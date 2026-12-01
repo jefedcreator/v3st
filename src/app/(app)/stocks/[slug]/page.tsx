@@ -18,7 +18,7 @@ import {
   readStockPreviewPrices,
 } from "@/server/app/reads";
 import { getCurrentCustomer } from "@/server/app/session";
-import { stockMetadata, stockUrl } from "@/server/app/stock-share";
+import { stockJsonLd, stockMetadata, stockUrl } from "@/server/app/stock-share";
 import type { AppStockPriceDto, ChartRange } from "@/types/app";
 import { stockHref } from "@/utils/app-paths";
 import { DEFAULT_CHART_RANGE, parseChartRange, withChartRange } from "@/utils/chart-range";
@@ -37,12 +37,23 @@ async function publicChart(profile: StockProfile & { ticker: string }, range: Ch
   return readPublicChart(profile.ticker, range, listing ? listing.id : null);
 }
 
+// The price the public page shows: the listing's own when the chain has it,
+// else the beta reference price, which has no 24-hour change.
+async function publicPrice(profile: StockProfile & { ticker: string }): Promise<AppStockPriceDto | null> {
+  const listing = await readStockListing(profile.ticker);
+  if (listing === undefined) return null;
+  if (listing !== null) return readPublicStockPrice(listing);
+  const reference = (await readStockPreviewPrices())?.[profile.ticker];
+  return reference ? { ...reference, price_status: "delayed", change_24h_bps: null } : null;
+}
+
 export async function generateMetadata({ params, searchParams }: PageProps): Promise<Metadata> {
   const { slug } = await params;
   const range = await chartRangeOf(searchParams);
   const profile = stockProfileBySlug(slug);
-  const chart = profile?.logoPath ? await publicChart(profile, range) : null;
-  return stockMetadata(slug, range, chart);
+  if (!profile) return stockMetadata(slug, range, null, null);
+  const [chart, price] = await Promise.all([publicChart(profile, range), publicPrice(profile)]);
+  return stockMetadata(slug, range, chart, price);
 }
 
 async function customerStockPage(user: AuthenticatedUser, id: string, range: ChartRange) {
@@ -62,6 +73,34 @@ async function customerStockPage(user: AuthenticatedUser, id: string, range: Cha
   );
 }
 
+async function PublicStockContent({
+  profile,
+  range,
+  signedIn,
+}: {
+  profile: StockProfile & { ticker: string };
+  range: ChartRange;
+  signedIn: boolean;
+}) {
+  const listing = await readStockListing(profile.ticker);
+  const [price, chart] = await Promise.all([
+    publicPrice(profile),
+    readPublicChart(profile.ticker, range, listing?.id ?? null),
+  ]);
+
+  return (
+    <PublicStockPage
+      profile={profile}
+      price={price}
+      range={range}
+      chart={chart}
+      shareUrl={stockUrl(profile.slug, range)}
+      jsonLd={stockJsonLd(profile, range, price, chart)}
+      signedIn={signedIn}
+    />
+  );
+}
+
 export default async function StockDetailPage({ params, searchParams }: PageProps) {
   const { slug } = await params;
   const range = await chartRangeOf(searchParams);
@@ -76,29 +115,11 @@ export default async function StockDetailPage({ params, searchParams }: PageProp
   }
 
   const user = await getCurrentCustomer();
-  if (user === null && profile.logoPath === null) notFound();
-  const listing = await readStockListing(profile.ticker);
-  if (user !== null && listing) return customerStockPage(user, listing.id, range);
+  if (user !== null) {
+    const listing = await readStockListing(profile.ticker);
+    if (listing) return customerStockPage(user, listing.id, range);
+  }
   if (profile.logoPath === null) notFound();
 
-  const [listedPrice, chart] = await Promise.all([
-    listing ? readPublicStockPrice(listing) : null,
-    publicChart(profile, range),
-  ]);
-  let price: AppStockPriceDto | null = listedPrice;
-  if (listing === undefined) {
-    const reference = (await readStockPreviewPrices())?.[profile.ticker];
-    if (reference) price = { ...reference, price_status: "delayed", change_24h_bps: null };
-  }
-
-  return (
-    <PublicStockPage
-      profile={profile}
-      price={price}
-      range={range}
-      chart={chart}
-      shareUrl={stockUrl(profile.slug, range)}
-      signedIn={user !== null}
-    />
-  );
+  return <PublicStockContent profile={profile} range={range} signedIn={user !== null} />;
 }

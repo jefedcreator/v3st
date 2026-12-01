@@ -71,7 +71,17 @@ Bank-transfer deposits use `pay_to`. A Paystack deposit that can accept payment 
 
 The stock directory links to `/stocks/[slug]`. Slugs come from the display names in the company profiles. Public companies have a share preview at `/stocks/[slug]/og`. Stock API and order requests still use the stock `id`. A catalog row can use its `id` for navigation when it has no `slug`.
 
-Stock pages keep the chart range in the URL: `/stocks/apple?range=1M`, one of `1D`, `1W`, `1M`, `3M`, `1Y` and `ALL`. `1D` is the default and is left out. The title, description, canonical URL and share card (`/stocks/[slug]/og?range=1M`) follow the range.
+Stock pages keep the chart range in the URL: `/stocks/apple?range=1M`, one of `1D`, `1W`, `1M`, `3M`, `1Y` and `ALL`. `1D` is the default and is left out. The page, its title, description, canonical URL, share card and structured data all follow the range.
+
+Public stock pages are readable without signing in, so they carry a full share and search profile, the way a club page does in the sibling product. The metadata (`stockMetadata` in `src/server/app/stock-share.ts`) holds:
+
+- a page title, `Apple (AAPL) · 1M · V3ST` on a ranged page and `Apple (AAPL) · V3ST` on the default range;
+- a description that leads with the range's change in the chart's own words, then the company summary, then the current price line;
+- `openGraph` with `siteName: V3ST`, `locale: en_NG`, the page `url`, and a 1200×630 `og:image` at `/stocks/[slug]/og?range=1M` with `width`, `height` and alt text;
+- `twitter: { card: "summary_large_image" }` with the same title, description and image;
+- a `Corporation` JSON-LD block in the page (`stockJsonLd`) with the name, ticker, summary and URL, and its price and range change as `additionalProperty` only when the page actually shows them.
+
+The share card (`/stocks/[slug]/og`) draws the same figures the metadata promises — the price, the range's change, and a chart — from the API through `stockCardContent`, so the words and the picture cannot drift. An unknown price is never drawn or described as ₦0.
 
 Charts for public companies use real exchange history from Twelve Data (`TWELVE_DATA_API_KEY`), converted to naira at today's display rate, with `source: "market"`. Each range is cached for part of its length, from 15 minutes for `1D` to a day for `ALL`. Without a key, or when the provider fails, charts use V3ST's recorded reference prices with `source: "reference"`. Companies marked as estimates and test fixtures always use reference prices. SpaceX has traded on the Nasdaq since June 2026 and uses market history.
 
