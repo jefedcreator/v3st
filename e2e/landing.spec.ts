@@ -185,7 +185,8 @@ test("public stock pages have a company-specific share preview", async ({ page }
   await expect(page).toHaveTitle("Apple (AAPL) · 1M · V3ST");
   await expect(page.getByRole("tab", { name: "1M" })).toHaveAttribute("aria-selected", "true");
   const ranged = `${origin}/stocks/apple?range=1M`;
-  const rangedHead = (await (await page.request.get(ranged)).text()).split("</head>")[0];
+  const rangedPage = await page.request.get(ranged, { headers: { "User-Agent": "Twitterbot" } });
+  const rangedHead = (await rangedPage.text()).split("</head>")[0];
   expect(rangedHead).toContain(`<link rel="canonical" href="${ranged}"`);
   expect(rangedHead).toContain(`<meta property="og:image" content="${origin}/stocks/apple/og?range=1M"`);
   const rangedImage = await page.request.get(`${origin}/stocks/apple/og?range=1M`);
