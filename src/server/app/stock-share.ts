@@ -7,7 +7,14 @@ import { stockHref } from "@/utils/app-paths";
 import { CHART_RANGE_PERIODS, DEFAULT_CHART_RANGE, withChartRange } from "@/utils/chart-range";
 import { formatChangeBps, formatLagosDateTime, formatNaira } from "@/utils/format";
 
-export const STOCK_CARD_SIZE = { width: 1200, height: 630 };
+// Every interacti product's card shares an 875×875 square, laid out on a
+// 1200px canvas and scaled down as one piece. The landscape is the shape
+// Facebook, LinkedIn, Slack and Discord document, and stays second.
+export const STOCK_CARD_SQUARE = { width: 875, height: 875 } as const;
+export const STOCK_CARD_CANVAS = 1200;
+export const STOCK_CARD_LANDSCAPE = { width: 1200, height: 630 } as const;
+// The legacy size name; the landscape is still what `/og` serves with no switch.
+export const STOCK_CARD_SIZE = STOCK_CARD_LANDSCAPE;
 
 // The beta line every share carries, whatever the page says.
 export const STOCK_CARD_BETA = "Beta · Test money only";
@@ -17,8 +24,13 @@ export function stockUrl(slug: string, range: ChartRange = DEFAULT_CHART_RANGE):
   return new URL(withChartRange(stockHref(slug), range), env.NEXT_PUBLIC_APP_URL).href;
 }
 
-export function stockCardUrl(slug: string, range: ChartRange): string {
-  return new URL(withChartRange(`${stockHref(slug)}/og`, range), env.NEXT_PUBLIC_APP_URL).href;
+// The share card's public address, under the API like every other server
+// route; the page it describes stays at /stocks/[slug].
+export function stockCardUrl(slug: string, range: ChartRange, landscape = false): string {
+  const url = new URL(withChartRange(`/api/v1/stocks/${encodeURIComponent(slug)}/og`, range), env.NEXT_PUBLIC_APP_URL);
+  // Landscape is the no-switch form, so already-cached card URLs keep working.
+  if (landscape) url.searchParams.set("format", "landscape");
+  return url.href;
 }
 
 // "Apple (AAPL)".
@@ -138,11 +150,12 @@ export function stockMetadata(
   const move = chartMove(profile.name, chart);
   const description = move === null ? profile.summary : `${move} ${profile.summary} ${priceSummary(price)}`;
   const url = stockUrl(profile.slug, range);
-  const image = {
-    url: stockCardUrl(profile.slug, range),
-    alt: `${name} price over ${CHART_RANGE_PERIODS[range]} · ${profile.sector} · V3ST beta, test money only`,
-    ...STOCK_CARD_SIZE,
-  };
+  const alt = `${name} price over ${CHART_RANGE_PERIODS[range]} · ${profile.sector} · V3ST beta, test money only`;
+  // The square leads: Open Graph takes a list, and almost every crawler reads
+  // the first entry that clears its minimums. The landscape stays second for
+  // the clients that pick by best fit.
+  const square = { url: stockCardUrl(profile.slug, range), ...STOCK_CARD_SQUARE, alt };
+  const landscape = { url: stockCardUrl(profile.slug, range, true), ...STOCK_CARD_LANDSCAPE, alt };
 
   return {
     title,
@@ -155,8 +168,8 @@ export function stockMetadata(
       url,
       title,
       description,
-      images: [image],
+      images: [square, landscape],
     },
-    twitter: { card: "summary_large_image", title, description, images: [image] },
+    twitter: { card: "summary_large_image", title, description, images: [square] },
   };
 }

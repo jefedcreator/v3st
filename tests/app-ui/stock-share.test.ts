@@ -114,7 +114,14 @@ it("describes the page for browsers and social previews, following the range", (
     title: "Apple (AAPL) · 1M · V3ST",
   });
   const images = (meta.openGraph as { images: { url: string; width: number; height: number }[] }).images;
-  expect(images[0]).toMatchObject({ url: stockCardUrl("apple", "1M"), width: 1200, height: 630 });
+  // The square leads for the crawlers; the landscape follows.
+  expect(images[0]).toMatchObject({ url: stockCardUrl("apple", "1M"), width: 875, height: 875 });
+  expect(images[1]).toMatchObject({ url: stockCardUrl("apple", "1M", true), width: 1200, height: 630 });
+  expect(stockCardUrl("apple", "1M", true)).toContain("format=landscape");
+  // Twitter gets the square alone, like every interacti product's card.
+  const twitterImages = (meta.twitter as { images: { url: string; width: number }[] }).images;
+  expect(twitterImages).toHaveLength(1);
+  expect(twitterImages[0]).toMatchObject({ width: 875, height: 875 });
   expect(meta.twitter).toMatchObject({ card: "summary_large_image" });
   // The default range keeps the plain URL.
   expect(stockMetadata("apple", "1D", CHART, PRICE).title).toBe("Apple (AAPL) · V3ST");
