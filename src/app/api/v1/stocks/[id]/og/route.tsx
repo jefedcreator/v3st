@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { ImageResponse } from "next/og";
 import { z } from "zod";
 
@@ -33,6 +36,15 @@ const stockCardQuerySchema = chartQuerySchema.extend({
 type StockCardQuery = z.infer<typeof stockCardQuerySchema>;
 
 type StockCardPath = z.infer<typeof stockCardPathSchema>;
+
+// ImageResponse renders outside the page, so next/font cannot supply Archivo.
+const FONT_FAMILY = "Archivo";
+const FONT_DIR = join(process.cwd(), "src/styles/og");
+const CARD_FONTS = [
+  { name: FONT_FAMILY, weight: 400 as const, data: readFileSync(join(FONT_DIR, "Archivo-Regular.ttf")) },
+  { name: FONT_FAMILY, weight: 600 as const, data: readFileSync(join(FONT_DIR, "Archivo-SemiBold.ttf")) },
+  { name: FONT_FAMILY, weight: 700 as const, data: readFileSync(join(FONT_DIR, "Archivo-Bold.ttf")) },
+];
 
 const LOGO_SIZE = 64;
 // Every value below is in the units of whichever card is drawn: the landscape
@@ -95,6 +107,7 @@ export const GET = withMiddleware<null, StockCardPath, StockCardQuery>(
         padding: landscape ? "40px 64px 44px" : "64px 64px 68px",
         backgroundImage: `radial-gradient(ellipse 720px 380px at 12% 118%, ${SURFACE}, ${VOID} 72%)`,
         backgroundColor: VOID,
+        fontFamily: FONT_FAMILY,
         color: INK,
         borderTop: `8px solid ${GAIN}`,
       }}>
@@ -191,6 +204,7 @@ export const GET = withMiddleware<null, StockCardPath, StockCardQuery>(
 
     return new ImageResponse(image, {
       ...(landscape ? STOCK_CARD_LANDSCAPE : STOCK_CARD_SQUARE),
+      fonts: CARD_FONTS,
       headers: { "Cache-Control": "public, max-age=900, s-maxage=3600" },
     });
   },

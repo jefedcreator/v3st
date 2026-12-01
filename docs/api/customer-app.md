@@ -83,6 +83,8 @@ Public stock pages are readable without signing in, so they carry a full share a
 
 The share card (`/api/v1/stocks/[slug]/og`) draws the same figures the metadata promises — the price, the range's change, and a chart — from the API through `stockCardContent`, so the words and the picture cannot drift. An unknown price is never drawn or described as ₦0.
 
+The renderer embeds static Archivo faces so ₦ and the minus sign appear in the PNG. The files in `src/styles/og` use normal width at weights 400, 600 and 700, subset to Latin letters, punctuation and both symbols. [Archivo source and license](https://github.com/google/fonts/tree/3be84ecb1cb6f259e6766badc72d86fcb28f5232/ofl/archivo)
+
 Charts for public companies use real exchange history from Twelve Data (`TWELVE_DATA_API_KEY`), converted to naira at today's display rate, with `source: "market"`. Each range is cached for part of its length, from 15 minutes for `1D` to a day for `ALL`. Without a key, or when the provider fails, charts use V3ST's recorded reference prices with `source: "reference"`. Companies marked as estimates and test fixtures always use reference prices. SpaceX has traded on the Nasdaq since June 2026 and uses market history.
 
 | Route | Body / query | Data |

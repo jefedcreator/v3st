@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(dirname, "src"),
       },
     },
+    esbuild: { jsx: "automatic" },
     test: {
       environment: "node",
       testTimeout: 30_000,
