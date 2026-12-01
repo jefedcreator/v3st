@@ -1,8 +1,9 @@
 import { setTimeout } from "node:timers/promises";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { now } from "@/backend/clock";
+import { policy } from "@/backend/config/policy";
 import { jobService } from "@/backend/services/jobs";
 import { scheduler } from "@/backend/services/jobs/schedule";
 import { PermanentJobError, RetryableError } from "@/backend/services/jobs/types";
@@ -154,6 +155,35 @@ it("fires each schedule slot once across concurrent ticks", async () => {
   await Promise.all([scheduler.tick(now()), scheduler.tick(now())]);
   expect(await db.scheduleRun.count({ where: { name: "earnings.harvest" } })).toBe(1);
   expect(await db.job.count({ where: { kind: "earnings.harvest" } })).toBe(1);
+});
+
+it("recovers an exhausted FX relay on the next schedule slot", async () => {
+  vi.stubEnv("APP_CUSTOMER_CHAIN", "basesepolia");
+  vi.stubEnv("PAYSTACK_CASH_ENABLED", "1");
+  try {
+    setNow("2026-11-13T07:00:00Z");
+    await scheduler.tick(now());
+    const where = { key: "fx.relay:global" };
+    const job = await db.job.findUniqueOrThrow({ where });
+    await db.job.update({
+      where,
+      data: { status: "dead", attempts: job.maxAttempts, lastError: "FX_SOURCE_UNAVAILABLE" },
+    });
+    await scheduler.tick(now());
+    expect(await db.job.findUniqueOrThrow({ where })).toMatchObject({ status: "dead" });
+
+    setNow(new Date(now().getTime() + policy.paystack.fx.relaySeconds * 1_000).toISOString());
+    await Promise.all([scheduler.tick(now()), scheduler.tick(now())]);
+    expect(await db.job.findUniqueOrThrow({ where })).toMatchObject({
+      id: job.id,
+      status: "pending",
+      attempts: 0,
+      lastError: null,
+      runAt: now(),
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it("stores runAt exactly when the database session is not in UTC", async () => {

@@ -23,7 +23,7 @@ From 2026-11-19 to 2026-11-24, the feed's gaps reached 11 hours, weekends includ
   2. Then the Paystack recipient and transfer.
   3. A verified success runs `settleRedemption`, which books reserved cash to `ext:paystack:USDC`. A verified failure runs `cancelRedemption`, which returns the escrow and releases the reservation. A later reversal runs `reverseRedemption`, which repays the account and books cash back.
 - **Failures.** Every vault and mirror call is simulated before it is signed. A rejection (`reserve too low`, `round too old`) signs nothing, raises `paystack.vault_rejected` and retries. A payout whose redemption the vault refuses after escrow is held for review (`PAYSTACK_REDEMPTION_REJECTED`), and the escrow stays counted for the customer. An issuance that reverts on chain holds the deposit for review.
-- **Relay.** The `fx.relay` worker job (every 5 minutes) copies an advancing Chainlink round through the relayer's durable, nonce-allocated path. It runs on Base Sepolia, and on Anvil only when `CHAINLINK_SOURCE_RPC_URL` is set.
+- **Relay.** The `fx.relay` worker job (every 5 minutes) copies an advancing Chainlink round through the relayer's durable, nonce-allocated path. A new slot retries an exhausted job, using the original transaction key for each round. It runs on Base Sepolia, and on Anvil only when `CHAINLINK_SOURCE_RPC_URL` is set.
 
 ## Local verification (Anvil)
 

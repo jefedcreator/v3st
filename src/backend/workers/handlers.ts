@@ -12,9 +12,10 @@ import { earningsBatchService } from "@/backend/services/earnings/batch";
 import { earningsService } from "@/backend/services/earnings";
 import { executionService } from "@/backend/services/execution";
 import { investmentService } from "@/backend/services/investments";
-import { PermanentJobError, type JobKind } from "@/backend/services/jobs/types";
+import { PermanentJobError, RetryableError, type JobKind } from "@/backend/services/jobs/types";
 import { notificationProjector } from "@/backend/services/notifications";
 import { pollOpenWork } from "@/backend/services/orders/poller";
+import { ProviderError } from "@/backend/services/ramp/errors";
 import { rampFxRelay } from "@/backend/services/ramp/paystack/relay";
 import { reconciliationService } from "@/backend/services/reconciliation";
 import { stockService } from "@/backend/services/stocks";
@@ -76,7 +77,12 @@ export const handlers: Partial<Record<JobKind, (job: Job) => Promise<void>>> = {
     await testPoolAligner.run();
   },
   "fx.relay": async () => {
-    await rampFxRelay.run();
+    try {
+      await rampFxRelay.run();
+    } catch (error) {
+      if (error instanceof ProviderError) throw new RetryableError(error.code);
+      throw error;
+    }
   },
   "payout.progress": async (job) => {
     await withdrawalService.progress(job.subjectId);

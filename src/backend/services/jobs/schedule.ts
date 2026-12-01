@@ -215,11 +215,16 @@ export const scheduler = {
         RETURNING name, slot
       `;
       if (inserted.length > 0) {
-        await jobService.enqueue(db, {
-          kind: s.job.kind,
-          subjectId: s.job.subjectId,
-          payload: { schedule: s.name, slot: s.slot },
-        });
+        await jobService.enqueue(
+          db,
+          {
+            kind: s.job.kind,
+            subjectId: s.job.subjectId,
+            payload: { schedule: s.name, slot: s.slot },
+          },
+          // The next FX slot can recover an exhausted run. Each round has its own relay key.
+          { recoverDead: s.job.kind === "fx.relay" },
+        );
         enqueued += 1;
       }
     }
