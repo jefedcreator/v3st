@@ -57,7 +57,6 @@ const SQUARE_CHART_HEIGHT = 430;
 // src/styles/globals.css (@theme). Satori draws outside the page and resolves
 // none of the CSS custom properties, so the card carries the values it uses.
 const VOID = "#020604";
-const SURFACE = "#08100C";
 const STROKE = "#15211B";
 const HEADING = "#FFFFFF";
 const INK = "#E3EBE6";
@@ -105,11 +104,9 @@ export const GET = withMiddleware<null, StockCardPath, StockCardQuery>(
         flexDirection: "column",
         justifyContent: "space-between",
         padding: landscape ? "40px 64px 44px" : "64px 64px 68px",
-        backgroundImage: `radial-gradient(ellipse 720px 380px at 12% 118%, ${SURFACE}, ${VOID} 72%)`,
         backgroundColor: VOID,
         fontFamily: FONT_FAMILY,
         color: INK,
-        borderTop: `8px solid ${GAIN}`,
       }}>
         <div style={{
           display: "flex",
