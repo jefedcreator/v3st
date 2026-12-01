@@ -193,7 +193,7 @@ Customers can sign in during the beta with any email address linked to their ver
 - Allowed domains set to the app origin(s).
 - Turn off the app's allowlist under **Users → Access Control** to allow new customers to sign in. [Privy allowlist settings](https://docs.privy.io/user-management/users/managing-users/allowlist)
 
-**Sign-in** uses Privy's headless email flow. After `loginWithCode({ code })`, V3ST calls `useCreateWallet().createWallet()` if the authenticated user has no embedded Ethereum wallet. The sign-in page keeps the Privy session available for retries. Once the wallet is ready, the page sends the access and identity tokens to `POST /api/v1/app/auth/privy`. The backend sets the HttpOnly session cookie and returns the next onboarding step.
+**Sign-in** uses Privy's headless email flow. After `loginWithCode({ code })`, V3ST calls `useCreateWallet().createWallet()` if the authenticated user has no embedded Ethereum wallet. Once the wallet is ready, the page sends the access and identity tokens to `POST /api/v1/app/auth/privy`. It uses the identity token from the Privy session when available. If setup or the token exchange fails after the code is accepted, the customer can retry with the existing Privy session or start over. The backend sets the HttpOnly session cookie and returns the next onboarding step.
 
 **Sign-out:** Privy's `logout()` and `POST /api/v1/app/auth/logout`.
 

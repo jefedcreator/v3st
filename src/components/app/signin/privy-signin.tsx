@@ -6,6 +6,7 @@ import {
   getIdentityToken,
   PrivyProvider,
   useCreateWallet,
+  useIdentityToken,
   useLoginWithEmail,
   usePrivy,
   useUser,
@@ -23,7 +24,7 @@ import {
   InputOTPSlot,
   Label,
 } from "@/primitives";
-import { canResend, isValidEmail, signinErrorMessage } from "./signin";
+import { canResend, getPrivySigninTokens, isValidEmail, signinErrorMessage } from "./signin";
 
 type PrivySigninProps = {
   appId: string;
@@ -51,6 +52,7 @@ export default function PrivySignin(props: PrivySigninProps) {
 function PrivyFlow({ next, signedOut }: PrivySigninProps) {
   const { ready, authenticated, logout, getAccessToken } = usePrivy();
   const { user, refreshUser } = useUser();
+  const { identityToken } = useIdentityToken();
   const { sendCode, loginWithCode } = useLoginWithEmail();
   const { createWallet } = useCreateWallet();
   const router = useRouter();
@@ -60,10 +62,11 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
   const [sentAt, setSentAt] = React.useState<number | null>(null);
   const [stage, setStage] = React.useState<"email" | "code">("email");
   const [error, setError] = React.useState<string | null>(null);
-  const [pending, setPending] = React.useState(false);
-  const [setupFailed, setSetupFailed] = React.useState(false);
+  const [pending, setPending] = React.useState<"send-code" | "sign-in" | "start-over" | null>(null);
+  const [finishError, setFinishError] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
-  const exchanged = React.useRef(false);
+  const finishAttempted = React.useRef(false);
+  const busy = pending !== null;
 
   React.useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -80,8 +83,14 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
     void (async () => {
       try {
         if (authenticated) await logout();
-      } finally {
-        if (!cancelled) setStoredSessionCleared(true);
+        if (!cancelled) {
+          setError(null);
+          setStoredSessionCleared(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setError("We couldn't clear your previous sign-in. Refresh the page to try again.");
+        }
       }
     })();
     return () => {
@@ -91,9 +100,16 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
 
   // Finish provisioning before the token exchange navigates away from Privy.
   const finishSignIn = React.useCallback(async () => {
-    if (!storedSessionCleared || !ready || !authenticated || user === null || exchanged.current) return;
-    exchanged.current = true;
-    setPending(true);
+    if (
+      !storedSessionCleared ||
+      !ready ||
+      !authenticated ||
+      user === null ||
+      finishAttempted.current
+    ) return;
+    finishAttempted.current = true;
+    setPending("sign-in");
+    setFinishError(null);
     if (!hasEmbeddedEthereumWallet(user)) {
       try {
         await createWallet();
@@ -101,38 +117,19 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
         // Another tab or a retried request may have already created it.
         const currentUser = await refreshUser().catch(() => null);
         if (currentUser?.id !== user.id || !hasEmbeddedEthereumWallet(currentUser)) {
-          setSetupFailed(true);
-          setPending(false);
+          setFinishError("We couldn't finish setting up your account.");
+          setPending(null);
           return;
         }
       }
     }
-    setSetupFailed(false);
     try {
-      const [accessToken, identityToken] = await Promise.all([
-        getAccessToken(),
-        getIdentityToken(),
-      ]);
-      if (accessToken === null || identityToken === null) {
-        throw new Error("Missing sign-in credentials");
-      }
-      const res = await appApi.auth.privy({
-        access_token: accessToken,
-        identity_token: identityToken,
-      });
+      const tokens = await getPrivySigninTokens(getAccessToken, identityToken, getIdentityToken);
+      const res = await appApi.auth.privy(tokens);
       router.replace(afterSignInPath(res.next_step, next));
     } catch (caught) {
-      // End the Privy session after a failed exchange so another email can be tried.
-      setError(signinErrorMessage(caught));
-      try {
-        await logout();
-        exchanged.current = false;
-      } catch {
-        // Keep the attempt closed until the stored session can be cleared.
-      }
-      setStage("email");
-      setCode("");
-      setPending(false);
+      setFinishError(signinErrorMessage(caught, "We couldn't finish signing you in."));
+      setPending(null);
     }
   }, [
     storedSessionCleared,
@@ -142,7 +139,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
     createWallet,
     refreshUser,
     getAccessToken,
-    logout,
+    identityToken,
     next,
     router,
   ]);
@@ -151,68 +148,93 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
     void finishSignIn();
   }, [finishSignIn]);
 
-  async function onSendCode(event: React.FormEvent) {
-    event.preventDefault();
-    if (!isValidEmail(email)) return;
-    setPending(true);
+  async function requestCode() {
+    if (busy || !ready || !storedSessionCleared || authenticated || !isValidEmail(email)) return;
+    if (stage === "code" && (sentAt === null || !canResend(sentAt, Date.now()))) return;
+    finishAttempted.current = false;
+    setPending("send-code");
     setError(null);
     try {
       await sendCode({ email });
+      setCode("");
       setSentAt(Date.now());
       setStage("code");
     } catch (caught) {
-      setError(signinErrorMessage(caught));
-    }
-    setPending(false);
-  }
-
-  async function onResend() {
-    setError(null);
-    setCode("");
-    try {
-      await sendCode({ email });
-      setSentAt(Date.now());
-    } catch (caught) {
-      setError(signinErrorMessage(caught));
+      setError(signinErrorMessage(caught, "We couldn't send a code. Please try again."));
+    } finally {
+      setPending(null);
     }
   }
 
   async function onCode(event: React.FormEvent) {
     event.preventDefault();
-    if (code.length !== 6) return;
-    setPending(true);
+    if (busy || code.length !== 6) return;
+    setPending("sign-in");
     setError(null);
     try {
       await loginWithCode({ code });
     } catch (caught) {
+      setCode("");
       setError(signinErrorMessage(caught));
-      setPending(false);
+      setPending(null);
     }
   }
 
-  const errorId = "signin-code-error";
+  async function onStartOver() {
+    setPending("start-over");
+    try {
+      await logout();
+      setStage("email");
+      setCode("");
+      setSentAt(null);
+      setError(null);
+      setFinishError(null);
+    } catch {
+      setFinishError("We couldn't restart sign-in. Please try again.");
+    } finally {
+      setPending(null);
+    }
+  }
 
-  if (setupFailed && authenticated) {
+  const errorId = "signin-error";
+
+  if (finishError !== null) {
     return (
       <div className="flex flex-col gap-4">
-        <PrivyError id={errorId} error="We couldn't finish setting up your account." />
-        <Button
-          type="button"
-          disabled={pending}
-          onClick={() => {
-            exchanged.current = false;
-            void finishSignIn();
-          }}
-        >
-          {pending ? "Signing you in…" : "Try again"}
+        <PrivyError id={errorId} error={finishError} />
+        {authenticated && user !== null && (
+          <Button
+            type="button"
+            disabled={busy || !ready}
+            onClick={() => {
+              finishAttempted.current = false;
+              void finishSignIn();
+            }}
+          >
+            Try again
+          </Button>
+        )}
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => void onStartOver()}>
+          {pending === "start-over" ? "Starting over…" : "Start over"}
         </Button>
       </div>
     );
   }
 
+  if (authenticated && storedSessionCleared) {
+    return <p role="status" className="text-muted-foreground text-sm">Signing you in…</p>;
+  }
+
   if (stage === "email") {
     return (
-      <form className="flex flex-col gap-4" onSubmit={onSendCode} noValidate>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void requestCode();
+        }}
+        noValidate
+      >
         <div className="flex flex-col gap-2">
           <Label htmlFor="signin-email">Email</Label>
           <Input
@@ -221,6 +243,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
             autoComplete="email"
             inputMode="email"
             value={email}
+            disabled={busy}
             aria-invalid={error !== null}
             aria-describedby={error !== null ? errorId : undefined}
             onChange={(event) => setEmail(event.target.value)}
@@ -228,9 +251,9 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
         </div>
         <Button
           type="submit"
-          disabled={!isValidEmail(email) || pending || !ready || !storedSessionCleared}
+          disabled={!isValidEmail(email) || busy || !ready || !storedSessionCleared}
         >
-          {pending ? (authenticated ? "Signing you in…" : "Sending…") : "Send code"}
+          {pending === "send-code" ? "Sending…" : "Send code"}
         </Button>
         <PrivyError id={errorId} error={error} />
       </form>
@@ -246,6 +269,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
           maxLength={6}
           autoComplete="one-time-code"
           value={code}
+          disabled={busy}
           onChange={setCode}
           aria-invalid={error !== null}
           aria-describedby={error !== null ? errorId : undefined}
@@ -262,24 +286,24 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
           </InputOTPGroup>
         </InputOTP>
       </div>
-      <Button type="submit" disabled={code.length !== 6 || pending}>
-        {pending ? "Signing you in…" : "Sign in"}
+      <Button type="submit" disabled={code.length !== 6 || busy}>
+        {pending === "sign-in" ? "Signing you in…" : "Sign in"}
       </Button>
       <div className="flex items-center justify-between">
         <Button
           type="button"
           variant="link"
           size="sm"
-          disabled={sentAt === null || !canResend(sentAt, now) || pending}
-          onClick={() => void onResend()}
+          disabled={sentAt === null || !canResend(sentAt, now) || busy}
+          onClick={() => void requestCode()}
         >
-          Send a new code
+          {pending === "send-code" ? "Sending…" : "Send a new code"}
         </Button>
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          disabled={pending}
+          disabled={busy}
           onClick={() => {
             setStage("email");
             setCode("");

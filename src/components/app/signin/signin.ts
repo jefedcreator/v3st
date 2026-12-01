@@ -1,10 +1,28 @@
 import { AppApiError } from "@/utils/app-api";
 
-// The API's own copy when it is the API that failed; Privy's own failures get
-// one plain sentence.
-export function signinErrorMessage(error: unknown): string {
-  if (error instanceof AppApiError) return error.message;
-  return "That code didn't work. Check it and try again.";
+export function signinErrorMessage(
+  error: unknown,
+  fallback = "That code didn't work. Check it and try again.",
+): string {
+  return error instanceof AppApiError ? error.message : fallback;
+}
+
+type ReadToken = () => Promise<string | null>;
+
+export async function getPrivySigninTokens(
+  getAccessToken: ReadToken,
+  identityToken: string | null,
+  getIdentityToken: ReadToken,
+) {
+  const accessToken = await getAccessToken();
+  if (!accessToken) throw new Error("Missing access credentials");
+
+  // Privy can issue both tokens at login. Its identity-token getter makes a
+  // separate user request, which is only needed when no token was issued yet.
+  const currentIdentityToken = identityToken ?? (await getIdentityToken());
+  if (!currentIdentityToken) throw new Error("Missing identity credentials");
+
+  return { access_token: accessToken, identity_token: currentIdentityToken };
 }
 
 export function isValidEmail(value: string): boolean {
