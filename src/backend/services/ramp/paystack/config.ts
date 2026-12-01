@@ -2,9 +2,13 @@ import { env } from "@/env";
 import { BASE_SEPOLIA_CHAIN_ID } from "@/backend/integrations/onchain-policy";
 import { ServiceUnavailableException } from "@/utils/exceptions";
 
+export function paystackCashConfigured(): boolean {
+  return env.PAYSTACK_CASH_ENABLED === "1" && Boolean(env.PAYSTACK_SECRET_KEY);
+}
+
 export function paystackCashEnabled(): boolean {
   if (env.PAYSTACK_CASH_ENABLED !== "1") return false;
-  if (!env.PAYSTACK_SECRET_KEY) {
+  if (!paystackCashConfigured()) {
     throw new ServiceUnavailableException(
       "The payment sandbox is unavailable.",
       "RAIL_UNAVAILABLE",

@@ -17,7 +17,7 @@ import { ratesService } from "@/backend/services/rates";
 import { scenarioService } from "@/backend/services/scenarios";
 import { securityService } from "@/backend/services/security";
 import { withdrawalService } from "@/backend/services/withdrawals";
-import type { AppProgress } from "@/types/app";
+import type { AppDepositMethod, AppProgress } from "@/types/app";
 import { sha256Hex } from "@/utils";
 import { ConflictException, InternalServerErrorException } from "@/utils/exceptions";
 import type { Rate } from "@/utils/money";
@@ -130,11 +130,12 @@ class AppCashService {
     userId: string,
     amountKobo: bigint,
     clientKey: string,
+    payWith?: AppDepositMethod,
   ): Promise<{ dto: AppDepositDto; created: boolean }> {
     await appOnboardingService.assertReady(userId, "add_money");
     const { deposit, created } = await depositService.create(
       userId,
-      { ngn_amount: amountKobo },
+      { ngn_amount: amountKobo, pay_with: payWith },
       `app-deposit:${userId}:${clientKey}`,
       { chain: customerChain(), paystackCash: true },
     );

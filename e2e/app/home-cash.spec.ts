@@ -12,7 +12,11 @@ test("add money goes to the transfer receipt and completes in the beta", async (
   await readyAccount(page, address());
   await page.getByRole("button", { name: "Add money" }).first().click();
   await page.getByLabel("Amount").fill("50000");
+  const request = page.waitForRequest((req) =>
+    req.method() === "POST" && new URL(req.url()).pathname === "/api/v1/app/cash/deposits",
+  );
   await page.getByRole("button", { name: "Continue" }).click();
+  expect((await request).postDataJSON()).toEqual({ amount_kobo: "5000000", pay_with: "bank_transfer" });
   await page.waitForURL("**/activity/dep_*");
   await expect(page.getByText(/Send exactly ₦50,000 to/)).toBeVisible();
 

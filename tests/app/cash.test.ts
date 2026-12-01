@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET as cashGET } from "@/app/api/v1/app/cash/route";
 import { POST as depositsPOST } from "@/app/api/v1/app/cash/deposits/route";
@@ -17,7 +17,9 @@ import type {
 } from "@/backend/services/app/cash";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
+import * as paystackConfig from "@/backend/services/ramp/paystack/config";
 import { db } from "@/server/db";
+import type { AppDepositMethod } from "@/types/app";
 
 import { callAppRoute, ORIGIN, readyCustomer, signInCustomer } from "../helpers/app";
 import { useTestDatabase } from "../helpers/db";
@@ -38,13 +40,13 @@ function dataOf<T>(json: unknown): T {
   return (json as { data: T }).data;
 }
 
-async function postDeposit(cookie: string, amountKobo: string, key: string) {
+async function postDeposit(cookie: string, amountKobo: string, key: string, payWith?: AppDepositMethod) {
   return callAppRoute(depositsPOST, {
     method: "POST",
     url: `${ORIGIN}/api/v1/app/cash/deposits`,
     cookie,
     headers: { "idempotency-key": key },
-    body: { amount_kobo: amountKobo },
+    body: { amount_kobo: amountKobo, pay_with: payWith },
   });
 }
 
@@ -123,6 +125,34 @@ describe("customer cash", () => {
     expect(balance.incoming_kobo).not.toBeNull();
     expect(balance.as_of).toBeTruthy();
     expect(await ledgerService.balance(acct.userCash(userId, "testnet"))).toBeGreaterThan(0n);
+  });
+
+  it("uses bank transfer when Paystack is enabled and binds the method to the idempotency key", async () => {
+    const { cookie } = await readyCustomer("cash-method@v3st.test");
+    const enabled = vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
+    try {
+      const key = "cash-key-method-01";
+      const response = await postDeposit(cookie, "2000000", key, "bank_transfer");
+      expect(response.status).toBe(201);
+      const deposit = dataOf<AppDepositDto>(response.json);
+      expect(deposit.pay_to?.amount_kobo).toBe("2000000");
+      expect(deposit.collection_instruction).toBeUndefined();
+
+      const replay = await postDeposit(cookie, "2000000", key, "bank_transfer");
+      expect(replay.status).toBe(200);
+      expect(dataOf<AppDepositDto>(replay.json).id).toBe(deposit.id);
+      expect((await postDeposit(cookie, "2000000", key, "paystack")).status).toBe(409);
+    } finally {
+      enabled.mockRestore();
+    }
+  });
+
+  it("returns an unavailable response for an explicit Paystack request while disabled", async () => {
+    const { cookie, userId } = await readyCustomer("cash-unavailable@v3st.test");
+    const response = await postDeposit(cookie, "2000000", "cash-key-method-02", "paystack");
+    expect(response.status).toBe(503);
+    expect(response.json).toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+    expect(await db.rampOrder.count({ where: { userId, kind: "deposit" } })).toBe(0);
   });
 
   it("previews and confirms a withdrawal with the PIN", async () => {

@@ -20,10 +20,12 @@ export function HomePage({
   home,
   activity,
   limits,
+  paystackAvailable,
 }: {
   home: AppHomeDto;
   activity: AppActivityPageDto | null;
   limits: MoneyLimits;
+  paystackAvailable: boolean;
 }) {
   const complete = useOnboardingComplete();
   const { data: homeData } = useHomeQuery(home);
@@ -46,7 +48,12 @@ export function HomePage({
       <TotalBand home={homeData} onAddMoney={() => setAddOpen(true)} />
       <MoneyLine model={model} complete={complete} activityMessage={activityMessage} />
       <HoldingsList home={homeData} />
-      <AddMoneyDialog open={addOpen} onOpenChange={setAddOpen} limits={limits} />
+      <AddMoneyDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        limits={limits}
+        paystackAvailable={paystackAvailable}
+      />
     </div>
   );
 }

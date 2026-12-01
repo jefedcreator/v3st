@@ -56,7 +56,7 @@ Every customer response, errors included, passes `findCustomerLeaks` (`src/backe
 | Route | Body | Data |
 | --- | --- | --- |
 | `GET /api/v1/app/cash` | — | `available_kobo`, `on_hold_kobo`, `incoming_kobo`, `as_of` |
-| `POST /api/v1/app/cash/deposits` | `{ amount_kobo }` + idempotency key | deposit with bank instructions or hosted checkout |
+| `POST /api/v1/app/cash/deposits` | `{ amount_kobo, pay_with? }` + idempotency key | deposit with bank instructions or hosted checkout |
 | `GET /api/v1/app/cash/deposits/[id]` | — | deposit progress |
 | `POST /api/v1/app/beta/deposits/[id]/complete` | — (beta) | marks a simulated bank transfer paid |
 | `GET /api/v1/app/banks` | — | bank list with an optional `test_account_number` on the bank that matches the verified beta identity |
@@ -65,7 +65,9 @@ Every customer response, errors included, passes `findCustomerLeaks` (`src/backe
 | `POST /api/v1/app/withdrawals` | `{ preview_id, pin }` + idempotency key | withdrawal |
 | `GET /api/v1/app/withdrawals/[id]` | — | withdrawal progress + bank reference |
 
-Bank-transfer deposits use `pay_to`. A Paystack deposit that can accept payment sets `pay_to` to `null` and includes `collection_instruction: { kind: "hosted_checkout", checkout_url }`. After checkout, the receipt reports payment progress while the worker verifies the deposit. Poll the deposit or receipt for settlement.
+Use `pay_with: "bank_transfer"` for bank instructions in `pay_to`, or `pay_with: "paystack"` for hosted checkout. An omitted method uses Paystack when enabled and bank transfer otherwise. The same idempotency key must retain the chosen method and amount. An explicit Paystack request returns an unavailable error when Paystack is disabled.
+
+A Paystack deposit that can accept payment sets `pay_to` to `null` and includes `collection_instruction: { kind: "hosted_checkout", checkout_url }`. After checkout, the receipt reports payment progress while the worker verifies the deposit. Poll the deposit or receipt for settlement.
 
 ### Catalog, holdings, home, orders
 

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { paystackCashConfigured } from "@/backend/services/ramp/paystack/config";
 import { AppError } from "@/components/app/app-error";
 import { HomePage } from "@/components/app/home/home-page";
 import { moneyLimits } from "@/server/app/limits";
@@ -15,6 +16,11 @@ export default async function HomeAppPage() {
   const read = await readHome(user);
   if (read === null) return <AppError />;
   return (
-    <HomePage home={read.home} activity={read.activity} limits={moneyLimits()} />
+    <HomePage
+      home={read.home}
+      activity={read.activity}
+      limits={moneyLimits()}
+      paystackAvailable={paystackCashConfigured()}
+    />
   );
 }

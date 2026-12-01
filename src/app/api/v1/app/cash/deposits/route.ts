@@ -14,11 +14,12 @@ import { ok } from "@/utils/response";
 
 export const POST = withMiddleware<CashDepositBodySchema, null, null>(
   async (request) => {
-    const { amount_kobo } = request.validatedData!;
+    const { amount_kobo, pay_with } = request.validatedData!;
     const { dto, created } = await appCashService.addMoney(
       request.user!.id,
       amount_kobo,
       request.idempotencyKey!,
+      pay_with,
     );
     return ok(dto, "Add money", created ? 201 : 200);
   },

@@ -19,10 +19,12 @@ export function CashPage({
   cash,
   bankAccount: initialBank,
   limits,
+  paystackAvailable,
 }: {
   cash: AppCashDto;
   bankAccount: AppBankAccountDto | null;
   limits: MoneyLimits;
+  paystackAvailable: boolean;
 }) {
   const { data } = useCashQuery(cash);
   const d = data ?? cash;
@@ -76,7 +78,12 @@ export function CashPage({
           See all activity
         </Link>
       </p>
-      <AddMoneyDialog open={addOpen} onOpenChange={setAddOpen} limits={limits} />
+      <AddMoneyDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        limits={limits}
+        paystackAvailable={paystackAvailable}
+      />
       {bankAccount !== null && (
         <WithdrawDialog
           open={withdrawOpen}

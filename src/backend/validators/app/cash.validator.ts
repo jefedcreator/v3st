@@ -11,6 +11,7 @@ const accountNumberField = z
 export const cashDepositBodySchema = z
   .object({
     amount_kobo: minorAmountSchema,
+    pay_with: z.enum(["bank_transfer", "paystack"]).optional(),
   })
   .strict();
 export type CashDepositBodySchema = z.infer<typeof cashDepositBodySchema>;

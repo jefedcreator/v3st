@@ -9,6 +9,7 @@ import type {
   AppCashDto,
   AppChartDto,
   AppDepositDto,
+  AppDepositMethod,
   AppDocumentDto,
   AppDocumentSlug,
   AppDocumentSummaryDto,
@@ -195,8 +196,10 @@ export function createAppApi(deps: AppApiDeps) {
     },
     cash: {
       get: () => request<AppCashDto>("GET", "/cash"),
-      createDeposit: (amountKobo: string, key: string) =>
-        request<AppDepositDto>("POST", "/cash/deposits", undefined, { amount_kobo: amountKobo }, key),
+      createDeposit: (amountKobo: string, key: string, payWith?: AppDepositMethod) =>
+        request<AppDepositDto>(
+          "POST", "/cash/deposits", undefined, { amount_kobo: amountKobo, pay_with: payWith }, key,
+        ),
       deposit: (id: string) => request<AppDepositDto>("GET", `/cash/deposits/${id}`),
     },
     banks: {

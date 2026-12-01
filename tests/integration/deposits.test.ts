@@ -12,7 +12,7 @@ import { depositService } from "@/backend/services/deposits";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
 import * as paystackConfig from "@/backend/services/ramp/paystack/config";
-import { createPaystackDeposits } from "@/backend/services/ramp/paystack/deposit";
+import { createPaystackDeposits, type PaystackDepositClient } from "@/backend/services/ramp/paystack/deposit";
 import type { PaystackFxQuote } from "@/backend/services/ramp/paystack/fx";
 import * as paystackVault from "@/backend/services/ramp/paystack/vault";
 import { RelayerCallRejected } from "@/backend/services/wallets/managed-transfers";
@@ -24,6 +24,8 @@ import { simVenue } from "@/backend/services/simulator/venue";
 import { walletService } from "@/backend/services/wallets";
 import { POST as depositsPOST } from "@/app/api/v1/deposits/route";
 import { GET as depositGET } from "@/app/api/v1/deposits/[id]/route";
+import { env } from "@/env";
+import type { AppDepositMethod } from "@/types/app";
 
 import { callRoute } from "../helpers/http";
 import { useTestDatabase } from "../helpers/db";
@@ -329,7 +331,7 @@ describe("Paystack test deposits", () => {
       paid_at: now().toISOString(),
       amount: Number(amountKobo),
     }));
-    const initializePayment = vi.fn(async (input: { reference: string; email: string }) => {
+    const initializePayment = vi.fn(async (input: Parameters<PaystackDepositClient["initializePayment"]>[0]) => {
       const order = await db.rampOrder.findUniqueOrThrow({
         where: { provider_providerRef: { provider: "paystack", providerRef: input.reference } },
       });
@@ -338,6 +340,7 @@ describe("Paystack test deposits", () => {
         quoteRoundId: "3", quoteFeedAddress: recipient,
       });
       expect(input.email).toBe(`${input.reference}@example.com`);
+      expect(input.callbackUrl).toBe(new URL(`/activity/dep_${order.id}`, env.NEXT_PUBLIC_APP_URL).href);
       return { reference: input.reference, authorization_url: checkoutUrl };
     });
     const createRefund = vi.fn(async () => undefined);
@@ -361,8 +364,8 @@ describe("Paystack test deposits", () => {
     });
     const mint = vi.spyOn(paystackVault, "issueFromVault").mockResolvedValue({ status: "confirmed", txHash: "0x01" });
 
-    const create = (key = randomUUID(), chain: "testnet" | "basesepolia" = "testnet") => depositService.create(
-      ada.id, { ngn_amount: amountKobo }, key, { chain, paystackCash: true },
+    const create = (key = randomUUID(), chain: "testnet" | "basesepolia" = "testnet", payWith?: AppDepositMethod) => depositService.create(
+      ada.id, { ngn_amount: amountKobo, pay_with: payWith }, key, { chain, paystackCash: true },
     );
     const payment = (reference: string, overrides = {}) => ({
       id: transactionId, domain: "test", currency: "NGN", status: "success",
@@ -468,7 +471,7 @@ describe("Paystack test deposits", () => {
 
   it("settles a Base Sepolia deposit through that network's vault and ledger", async () => {
     const synthetic = await installSyntheticPaystack();
-    const { deposit } = await synthetic.create(randomUUID(), "basesepolia");
+    const { deposit } = await synthetic.create(randomUUID(), "basesepolia", "paystack");
     const order = await db.rampOrder.findUniqueOrThrow({ where: { id: deposit.id } });
     expect(order).toMatchObject({ chain: "basesepolia", provider: "paystack", depositRecipient: recipient });
     expect(synthetic.quote).toHaveBeenCalledWith(84532, amountKobo);

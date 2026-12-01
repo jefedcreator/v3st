@@ -119,6 +119,8 @@ export type AppChartDto = {
 
 // ---- Cash ----
 
+export type AppDepositMethod = "bank_transfer" | "paystack";
+
 export type AppCashDto = {
   available_kobo: string | null;
   on_hold_kobo: string | null;

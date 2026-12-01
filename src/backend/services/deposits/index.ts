@@ -38,6 +38,7 @@ import { CHAINS, type Chain } from "@/backend/services/wallets/chains";
 import type { Chain as RampChain, RampProvider } from "@/backend/services/ramp/types";
 import { walletService } from "@/backend/services/wallets";
 import { chainIdForLedgerChain, isManagedChain, type CustomerChain } from "@/backend/services/app/network";
+import type { AppDepositMethod } from "@/types/app";
 import { canonicalJson, sha256Hex } from "@/utils";
 import { fromDbRaw } from "@/utils/asset-units";
 import { ConflictException, ForbiddenException, UnprocessableEntityException, ServiceUnavailableException } from "@/utils/exceptions";
@@ -45,7 +46,7 @@ import { ngnToUsd } from "@/utils/money";
 
 import { toDepositDto, type DepositDto } from "./dto";
 
-export type DepositBody = { ngn_amount: bigint; stock_id?: string };
+export type DepositBody = { ngn_amount: bigint; stock_id?: string; pay_with?: AppDepositMethod };
 
 const MANAGED_CHAINS: readonly string[] = ["testnet", "basesepolia"];
 
@@ -58,14 +59,14 @@ class DepositService {
   ): Promise<{ deposit: DepositDto; created: boolean }> {
     await controlsService.assertOpen("deposits", "DEPOSITS_PAUSED");
     const key = `deposit:${userId}:${idempotencyKey}`;
-    const requestHash = sha256Hex(
-      canonicalJson({
-        ngn_amount: body.ngn_amount.toString(),
-        stock_id: body.stock_id ?? null,
-      }),
-    );
+    const payload: { ngn_amount: string; stock_id: string | null; pay_with?: AppDepositMethod } = {
+      ngn_amount: body.ngn_amount.toString(),
+      stock_id: body.stock_id ?? null,
+    };
+    if (body.pay_with !== undefined) payload.pay_with = body.pay_with;
+    const requestHash = sha256Hex(canonicalJson(payload));
     const replay = await db.rampOrder.findUnique({ where: { idempotencyKey: key } });
-    if (replay?.provider === "paystack") {
+    if (replay && (replay.provider === "paystack" || body.pay_with !== undefined)) {
       this.assertDepositReplay(replay, requestHash);
       return this.createdDeposit(replay, false);
     }
@@ -76,8 +77,11 @@ class DepositService {
     const hasLocalCatalog = await db.stock.count({ where: { chain: "testnet", networkId: { not: null }, enabled: true } });
     const fundingChain = stock?.chain ?? opts?.chain ?? (hasLocalCatalog > 0 ? "testnet" : policy.defaultChain);
     // The Paystack ramp settles on either managed network through its cash ramp vault.
-    const usePaystack = opts?.paystackCash === true && MANAGED_CHAINS.includes(fundingChain) &&
-      !stock && !opts.holdFor && paystackCashEnabled();
+    const usePaystack = body.pay_with !== "bank_transfer" && opts?.paystackCash === true &&
+      MANAGED_CHAINS.includes(fundingChain) && !stock && !opts.holdFor && paystackCashEnabled();
+    if (body.pay_with === "paystack" && !usePaystack) {
+      throw new ServiceUnavailableException("The payment sandbox is unavailable.", "RAIL_UNAVAILABLE");
+    }
     if (!usePaystack && fundingChain === "testnet") await testnetWalletService.ensureExecutionAccount(userId);
     if (fundingChain === "basesepolia") await executionAccounts.ensure(userId, 84532);
     const bankAccount = await bankAccountService.getActiveRow(userId);
