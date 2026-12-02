@@ -285,6 +285,7 @@ model User {
     email           String?      @unique
     identitySubject String       @unique
     identityMode    ProviderMode
+    privyWalletAddress String?   @unique
     role            UserRole     @default(user)
     kycStatus       KycStatus    @default(none)
     kycTier         Int          @default(0)

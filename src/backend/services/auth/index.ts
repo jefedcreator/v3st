@@ -77,6 +77,7 @@ class AuthService {
           email: login.email,
           identitySubject: login.userId,
           identityMode: privyRuntime().mode,
+          privyWalletAddress: login.walletAddress,
         };
         user = await tx.user.create({ data });
         created = true;
@@ -84,6 +85,14 @@ class AuthService {
           kind: "wallets.provision",
           subjectId: user.id,
         });
+      } else if (!user.privyWalletAddress && login.walletAddress) {
+        // Bind the verified address once so funds remain associated with the
+        // same wallet when Privy returns a different set of linked accounts.
+        await tx.user.updateMany({
+          where: { id: user.id, privyWalletAddress: null },
+          data: { privyWalletAddress: login.walletAddress },
+        });
+        user = await tx.user.findUniqueOrThrow({ where: { id: user.id } });
       }
       const sessionToken = randomBytes(32).toString("base64url");
       const expires = new Date(now().getTime() + SESSION_MAX_AGE_SECONDS * 1_000);

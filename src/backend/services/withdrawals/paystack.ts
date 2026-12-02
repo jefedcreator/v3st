@@ -18,6 +18,7 @@ import {
   type VaultResult,
 } from "@/backend/services/ramp/paystack/vault";
 import { RelayerCallRejected } from "@/backend/services/wallets/managed-transfers";
+import { transferWithPrivyCash } from "@/backend/services/wallets/privy-cash";
 
 // A vault call the contract rejects in simulation signs nothing. Raise it for the
 // operator (a low reserve is topped up; a changed rate needs review) and retry.
@@ -67,7 +68,9 @@ export async function progressPaystackWithdrawal(orderId: string): Promise<void>
       // continue under a pause once the node knows its transaction.
       if (!movement || !(await txExists(movement.txHash as `0x${string}`, chainId))) return;
     }
-    const escrow = await escrowToVault(redemption);
+    const escrow = await transferWithPrivyCash(order.userId, chainId, {
+      key: rampKeys.escrow(order.id), account: wallet, amount,
+    }, () => escrowToVault(redemption));
     if (escrow.status === "failed") {
       await withTx(async (tx) => {
         const locked = await orderService.loadForUpdate(tx, order.id);

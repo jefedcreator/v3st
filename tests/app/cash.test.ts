@@ -9,6 +9,9 @@ import { GET as bankAccountGET, PUT as bankAccountPUT } from "@/app/api/v1/app/b
 import { POST as withdrawalPreviewPOST } from "@/app/api/v1/app/withdrawals/preview/route";
 import { POST as withdrawalsPOST } from "@/app/api/v1/app/withdrawals/route";
 import { GET as withdrawalGET } from "@/app/api/v1/app/withdrawals/[id]/route";
+import { POST as orderPreviewPOST } from "@/app/api/v1/app/orders/preview/route";
+import { POST as ordersPOST } from "@/app/api/v1/app/orders/route";
+import { now } from "@/backend/clock";
 import type {
   AppBankAccountDto,
   AppDepositDto,
@@ -17,16 +20,26 @@ import type {
 } from "@/backend/services/app/cash";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
+import { depositService } from "@/backend/services/deposits";
+import { register, reset, rampRegistry } from "@/backend/services/ramp";
 import * as paystackConfig from "@/backend/services/ramp/paystack/config";
+import { createPaystackDeposits } from "@/backend/services/ramp/paystack/deposit";
+import { quotePaystackPayIn } from "@/backend/services/ramp/paystack/fx";
+import { createPaystackPayout, paystackPayout } from "@/backend/services/ramp/paystack/payout";
+import { rampKeys } from "@/backend/services/ramp/paystack/vault";
+import { onchainChecks } from "@/backend/services/reconciliation/onchain";
+import { executionAccounts } from "@/backend/services/wallets/execution-accounts";
 import { db } from "@/server/db";
-import type { AppDepositMethod } from "@/types/app";
+import type { AppDepositMethod, AppOrderDto, AppOrderPreviewDto } from "@/types/app";
+import { getAddress } from "viem";
 
 import { callAppRoute, ORIGIN, readyCustomer, signInCustomer } from "../helpers/app";
 import { useTestDatabase } from "../helpers/db";
 import { seedTreasury } from "../helpers/factories";
-import { ensureTestnetNetwork, testnet } from "../helpers/testnet";
+import { relayFreshRound } from "../helpers/ramp";
+import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
-import { drainChainJobs } from "../helpers/worker";
+import { drainChainJobs, drainJobs } from "../helpers/worker";
 
 useTestDatabase();
 
@@ -153,6 +166,122 @@ describe("customer cash", () => {
     expect(response.status).toBe(503);
     expect(response.json).toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
     expect(await db.rampOrder.count({ where: { userId, kind: "deposit" } })).toBe(0);
+  });
+
+  it("settles Paystack test dollars in the linked wallet and makes them spendable", async () => {
+    const amountKobo = 10_000_000n;
+    const chain = await testnet();
+    const round = await relayFreshRound();
+    setNow(round.source.observedAt.toISOString());
+    const email = "cash-onramp@v3st.test";
+    const { cookie, userId } = await readyCustomer(email);
+    const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    const embeddedWallet = getAddress(user.privyWalletAddress!);
+    const account = await executionAccounts.ensure(userId, 31337);
+    expect(embeddedWallet).not.toBe(account.accountAddress);
+    const cash = () => ledgerService.balance(acct.userCash(userId, "testnet"));
+
+    const checkoutUrl = "https://checkout.paystack.com/test-onramp";
+    let paymentStatus = "pending";
+    const verifyPayment = vi.fn(async (reference: string) => ({
+      id: 1, domain: "test", currency: "NGN", reference,
+      amount: Number(amountKobo), status: paymentStatus, paid_at: now().toISOString(),
+    }));
+    register({
+      ...rampRegistry.get("yellowcard"), id: "paystack", mode: "sandbox", settlementModel: "direct_chain",
+      paystackDeposits: createPaystackDeposits({
+        initializePayment: async ({ reference }) => ({ reference, authorization_url: checkoutUrl }),
+        verifyPayment,
+        createRefund: vi.fn(),
+        findRefund: vi.fn(),
+      }, quotePaystackPayIn),
+    });
+    vi.spyOn(paystackConfig, "paystackCashEnabled").mockReturnValue(true);
+    try {
+      await db.user.update({ where: { id: userId }, data: { privyWalletAddress: null } });
+      const retrySignIn = await postDeposit(cookie, amountKobo.toString(), "cash-paystack-wallet", "paystack");
+      expect(retrySignIn.status).toBe(401);
+      expect(retrySignIn.json).toMatchObject({ code: "SIGN_IN_AGAIN" });
+      expect(await db.rampOrder.count({ where: { userId } })).toBe(0);
+      expect((await signInCustomer(email)).userId).toBe(userId);
+
+      const start = await postDeposit(cookie, amountKobo.toString(), "cash-paystack-wallet", "paystack");
+      expect(start.status).toBe(201);
+      const deposit = dataOf<AppDepositDto>(start.json);
+      expect(deposit.collection_instruction).toEqual({ kind: "hosted_checkout", checkout_url: checkoutUrl });
+      const loadDeposit = () => db.rampOrder.findUniqueOrThrow({ where: { id: deposit.id } });
+      const order = await loadDeposit();
+      expect(order.depositRecipient).toBe(embeddedWallet.toLowerCase());
+      await depositService.progress(order.id);
+      expect(await chain.settlementBalance(embeddedWallet)).toBe(0n);
+      expect(await cash()).toBe(0n);
+
+      paymentStatus = "success";
+      await drainJobs({ until: async () => (await loadDeposit()).status === "settled" });
+      expect((await loadDeposit()).status).toBe("settled");
+      await depositService.progress(order.id);
+      expect(verifyPayment).toHaveBeenCalledTimes(2);
+      expect(await chain.settlementBalance(embeddedWallet)).toBe(order.usdAmount);
+      expect(await chain.settlementBalance(account.accountAddress)).toBe(0n);
+      expect(await cash()).toBe(order.usdAmount);
+
+      const { stock, token } = await makeTestnetStock({ symbol: "TSTA", referencePriceMicroUsd: 2_000_000n });
+      await chain.seedO1Pool(token, 1_000_000_000_000n, 500_000n * 10n ** 18n);
+      await db.stock.update({ where: { id: stock.id }, data: { displayTicker: "TSTA", referenceAsOf: now() } });
+      const buyPreview = await callAppRoute(orderPreviewPOST, {
+        method: "POST", url: `${ORIGIN}/api/v1/app/orders/preview`, cookie,
+        body: { stock_id: stock.id, side: "buy", amount_kobo: "2000000" },
+      });
+      expect(buyPreview.status).toBe(200);
+      const buy = await callAppRoute(ordersPOST, {
+        method: "POST", url: `${ORIGIN}/api/v1/app/orders`, cookie,
+        headers: { "idempotency-key": "cash-paystack-buy" },
+        body: { preview_id: dataOf<AppOrderPreviewDto>(buyPreview.json).preview_id, pin: "1357" },
+      });
+      expect(buy.status).toBe(201);
+      const buyId = dataOf<AppOrderDto>(buy.json).id;
+      for (let i = 0; i < 8; i += 1) {
+        await drainChainJobs(chain);
+        const saved = await db.customerOrder.findUniqueOrThrow({ where: { id: buyId } });
+        if (saved.status === "completed") break;
+      }
+      expect(await chain.tokenBalance(token, account.accountAddress)).toBeGreaterThan(0n);
+      const beforePayout = await chain.settlementBalance(embeddedWallet);
+      expect(beforePayout).toBeLessThan(order.usdAmount!);
+      expect(beforePayout + await chain.settlementBalance(account.accountAddress)).toBe(await cash());
+
+      await db.bankAccount.updateMany({ where: { userId }, data: { bankCode: "057", accountNumber: "1000000001" } });
+      const preview = await callAppRoute(withdrawalPreviewPOST, {
+        method: "POST", url: `${ORIGIN}/api/v1/app/withdrawals/preview`, cookie, body: { amount_kobo: "500000" },
+      });
+      expect(preview.status).toBe(200);
+      const payout = await callAppRoute(withdrawalsPOST, {
+        method: "POST", url: `${ORIGIN}/api/v1/app/withdrawals`, cookie,
+        headers: { "idempotency-key": "cash-paystack-withdraw" },
+        body: { preview_id: dataOf<AppWithdrawalPreviewDto>(preview.json).preview_id, pin: "1357" },
+      });
+      expect(payout.status).toBe(201);
+      const payoutId = dataOf<AppWithdrawalDto>(payout.json).id;
+      const loadPayout = () => db.rampOrder.findUniqueOrThrow({ where: { id: payoutId } });
+      const saved = await loadPayout();
+      const recipient = { domain: "test", currency: "NGN", recipient_code: "RCP_wallet" } as const;
+      vi.spyOn(paystackPayout, "forSandbox").mockReturnValue(createPaystackPayout({
+        createRecipient: vi.fn().mockResolvedValue(recipient),
+        verifyTransfer: async (reference) => ({
+          ...recipient, reference, recipient, amount: Number(saved.netNgn), transfer_code: "TRF_wallet", status: "success",
+        }),
+        initiateTransfer: vi.fn(),
+      }));
+      await drainJobs({ until: async () => (await loadPayout()).status === "paid" });
+      expect((await loadPayout()).status).toBe("paid");
+      expect(await chain.settlementBalance(embeddedWallet)).toBeLessThan(beforePayout);
+      expect(await db.localChainTransfer.count({ where: { key: rampKeys.issue(order.id) } })).toBe(1);
+      expect((await onchainChecks()).find((check) => check.check.includes(`cash:${account.wallet.id}:`)))
+        .toMatchObject({ status: "ok", expected: (await cash()).toString() });
+    } finally {
+      vi.restoreAllMocks();
+      reset();
+    }
   });
 
   it("previews and confirms a withdrawal with the PIN", async () => {

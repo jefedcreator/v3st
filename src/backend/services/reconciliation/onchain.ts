@@ -49,6 +49,7 @@ async function reconcilePaystackCash(
   book: Awaited<ReturnType<typeof paystackCashBook>>,
 ) {
   const escrowBalances = new Map<string, bigint>();
+  const depositRecipients = new Map<string, Set<string>>();
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const transfer = (from: string, to: string, amount: bigint) => (receipt: TransactionReceipt) =>
     parseEventLogs({ abi: settlementTokenAbi, eventName: "Transfer", logs: receipt.logs }).some((event) =>
@@ -85,6 +86,11 @@ async function reconcilePaystackCash(
       if (!booked && !book.hashes.has(key)) continue;
       if (!order.depositRecipient || !order.usdAmount) throw new Error("Missing Paystack issuance context");
       const issued = await atCutoff(key, booked, transfer(vault, order.depositRecipient, order.usdAmount));
+      if (issued) {
+        const addresses = depositRecipients.get(order.userId) ?? new Set<string>();
+        addresses.add(order.depositRecipient.toLowerCase());
+        depositRecipients.set(order.userId, addresses);
+      }
       adjustCash(order.userId, (issued ? order.usdAmount : 0n) - (booked ? order.usdAmount : 0n));
       continue;
     }
@@ -122,7 +128,7 @@ async function reconcilePaystackCash(
     const booked = paidBooked && !reversalBooked ? 0n : amount;
     adjustCash(order.userId, onChain - booked);
   }
-  return { escrowBalances };
+  return { escrowBalances, depositRecipients };
 }
 
 // All quantities are compared at one canonical block. An account with unfinished
@@ -188,16 +194,18 @@ export async function onchainChecks(): Promise<CheckResult[]> {
         const accounts = [wallet.executionAddress as Address];
         const managed = await db.custodyProfile.findMany({ where: { walletId: wallet.id, kind: "provider_managed", managedAddress: { not: null } } });
         for (const profile of managed) accounts.push(profile.managedAddress as Address);
-        const balance = async (token: Address): Promise<bigint> => {
+        const balance = async (token: Address, addresses: Iterable<string> = accounts): Promise<bigint> => {
           let total = 0n;
-          for (const address of accounts) total += await client.readContract({ address: token, abi: settlementTokenAbi, functionName: "balanceOf", args: [address], blockNumber: cutoff.number });
+          for (const address of addresses) total += await client.readContract({ address: token, abi: settlementTokenAbi, functionName: "balanceOf", args: [address as Address], blockNumber: cutoff.number });
           return total;
         };
         const balances = await ledgerService.balancesForUser(wallet.userId);
         const get = (code: string): bigint => balances.get(code) ?? 0n;
         const cash = paystackBook?.cash.get(wallet.userId) ??
           (get(acct.userCash(wallet.userId, ledgerChain).code) + get(acct.userReserved(wallet.userId, ledgerChain).code) + get(acct.userEarnings(wallet.userId, ledgerChain).code));
-        compare(`cash:${wallet.id}`, cash, await balance(token) + (paystack?.escrowBalances.get(wallet.userId) ?? 0n));
+        const cashAddresses = new Set(accounts.map((address) => address.toLowerCase()));
+        for (const address of paystack?.depositRecipients.get(wallet.userId) ?? []) cashAddresses.add(address);
+        compare(`cash:${wallet.id}`, cash, await balance(token, cashAddresses) + (paystack?.escrowBalances.get(wallet.userId) ?? 0n));
         for (const stock of stocks) {
           const owned = get(acct.userStock(wallet.userId, stock.id).code) + get(acct.userStockReserved(wallet.userId, stock.id).code);
           compare(`stock:${wallet.id}:${stock.id}`, owned, await balance(stock.tokenAddress as Address));

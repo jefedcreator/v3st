@@ -21,6 +21,7 @@ import {
   userFunded,
 } from "@/backend/services/ledger/postings";
 import { orderService } from "@/backend/services/orders";
+import { needsPrivyWallet } from "@/backend/services/privy";
 import { ProviderError } from "@/backend/services/ramp/errors";
 import { withLease } from "@/backend/services/jobs/lease";
 import { paystackCashEnabled } from "@/backend/services/ramp/paystack/config";
@@ -41,7 +42,7 @@ import { chainIdForLedgerChain, isManagedChain, type CustomerChain } from "@/bac
 import type { AppDepositMethod } from "@/types/app";
 import { canonicalJson, sha256Hex } from "@/utils";
 import { fromDbRaw } from "@/utils/asset-units";
-import { ConflictException, ForbiddenException, UnprocessableEntityException, ServiceUnavailableException } from "@/utils/exceptions";
+import { ConflictException, ForbiddenException, UnauthorizedException, UnprocessableEntityException, ServiceUnavailableException } from "@/utils/exceptions";
 import { ngnToUsd } from "@/utils/money";
 
 import { toDepositDto, type DepositDto } from "./dto";
@@ -226,6 +227,13 @@ class DepositService {
   ) {
     if (!isManagedChain(chain)) throw new RetryableError("PAYSTACK_ORDER_INVALID");
     const chainId = chainIdForLedgerChain(chain);
+    const customer = await db.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { identitySubject: true, privyWalletAddress: true },
+    });
+    if (needsPrivyWallet(customer)) {
+      throw new UnauthorizedException("Sign in again to verify your deposit recipient", "REAUTH_REQUIRED");
+    }
     const quote = await adapter.quote(chainId, ngnAmount);
     if (quote.ngnAmount !== ngnAmount || quote.usdAmount <= 0n ||
         quote.source.chainId !== chainId || quote.expiresAt <= now()) {
@@ -241,7 +249,7 @@ class DepositService {
       quoteRoundId: quote.source.roundId.toString(),
       quoteObservedAt: quote.source.observedAt,
       expiresAt: quote.expiresAt,
-      depositRecipient: accountAddress,
+      depositRecipient: customer.privyWalletAddress ?? accountAddress,
     };
   }
 

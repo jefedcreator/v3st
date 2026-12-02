@@ -30,6 +30,7 @@ type PrivySigninProps = {
   appId: string;
   next: string | null;
   signedOut: boolean;
+  refreshWalletClaim: boolean;
 };
 
 export default function PrivySignin(props: PrivySigninProps) {
@@ -49,7 +50,7 @@ export default function PrivySignin(props: PrivySigninProps) {
   );
 }
 
-function PrivyFlow({ next, signedOut }: PrivySigninProps) {
+function PrivyFlow({ next, signedOut, refreshWalletClaim }: PrivySigninProps) {
   const { ready, authenticated, logout, getAccessToken } = usePrivy();
   const { user, refreshUser } = useUser();
   const { identityToken } = useIdentityToken();
@@ -66,6 +67,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
   const [finishError, setFinishError] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
   const finishAttempted = React.useRef(false);
+  const createdWalletThisSession = React.useRef(false);
   const busy = pending !== null;
 
   React.useEffect(() => {
@@ -111,6 +113,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
     setPending("sign-in");
     setFinishError(null);
     if (!hasEmbeddedEthereumWallet(user)) {
+      createdWalletThisSession.current = true;
       try {
         await createWallet();
       } catch {
@@ -124,7 +127,11 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
       }
     }
     try {
-      const tokens = await getPrivySigninTokens(getAccessToken, identityToken, getIdentityToken);
+      const tokens = await getPrivySigninTokens(
+        getAccessToken,
+        refreshWalletClaim || createdWalletThisSession.current ? null : identityToken,
+        getIdentityToken,
+      );
       const res = await appApi.auth.privy(tokens);
       router.replace(afterSignInPath(res.next_step, next));
     } catch (caught) {
@@ -140,6 +147,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
     refreshUser,
     getAccessToken,
     identityToken,
+    refreshWalletClaim,
     next,
     router,
   ]);
@@ -184,6 +192,7 @@ function PrivyFlow({ next, signedOut }: PrivySigninProps) {
     setPending("start-over");
     try {
       await logout();
+      createdWalletThisSession.current = false;
       setStage("email");
       setCode("");
       setSentAt(null);

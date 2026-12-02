@@ -67,7 +67,7 @@ Every customer response, errors included, passes `findCustomerLeaks` (`src/backe
 
 Use `pay_with: "bank_transfer"` for bank instructions in `pay_to`, or `pay_with: "paystack"` for hosted checkout. An omitted method uses Paystack when enabled and bank transfer otherwise. The same idempotency key must retain the chosen method and amount. An explicit Paystack request returns an unavailable error when Paystack is disabled.
 
-A new Paystack deposit passes quote and account-limit checks before it is recorded. If checkout is still being initialized, retry the request with the same idempotency key. A Paystack deposit that can accept payment sets `pay_to` to `null` and includes `collection_instruction: { kind: "hosted_checkout", checkout_url }`. After checkout, the receipt reports payment progress while the worker verifies the deposit. Poll the deposit or receipt for settlement.
+A new Paystack deposit passes quote and account-limit checks before it is recorded, and locks the customer's verified Privy wallet as its settlement destination. A Privy session without a recorded address must complete sign-in again before opening checkout. If checkout is still being initialized, retry the request with the same idempotency key. A Paystack deposit that can accept payment sets `pay_to` to `null` and includes `collection_instruction: { kind: "hosted_checkout", checkout_url }`. The receipt shows completion once the worker has verified the test payment and confirmed delivery of the test dollars. Poll the deposit or receipt for settlement.
 
 ### Catalog, holdings, home, orders
 
@@ -207,7 +207,7 @@ Customers can sign in during the beta with any email address linked to their ver
 - Allowed domains set to the app origin(s).
 - Turn off the app's allowlist under **Users → Access Control** to allow new customers to sign in. [Privy allowlist settings](https://docs.privy.io/user-management/users/managing-users/allowlist)
 
-**Sign-in** uses Privy's headless email flow. After `loginWithCode({ code })`, V3ST calls `useCreateWallet().createWallet()` if the authenticated user has no embedded Ethereum wallet. Once the wallet is ready, the page sends the access and identity tokens to `POST /api/v1/app/auth/privy`. It uses the identity token from the Privy session when available. If setup or the token exchange fails after the code is accepted, the customer can retry with the existing Privy session or start over. The backend sets the HttpOnly session cookie and returns the next onboarding step.
+**Sign-in** uses Privy's headless email flow. After `loginWithCode({ code })`, V3ST calls `useCreateWallet().createWallet()` if the authenticated user has no embedded Ethereum wallet. Once the wallet is ready, the page sends the access and identity tokens to `POST /api/v1/app/auth/privy`. It refreshes the identity token after wallet creation so the signed claims include the address, and uses the identity token from the Privy session for ordinary sign-in. The backend records the first verified embedded Ethereum address for Paystack settlement, sets the HttpOnly session cookie and returns the next onboarding step. If setup or the token exchange fails after the code is accepted, the customer can retry with the existing Privy session or start over.
 
 **Sign-out:** Privy's `logout()` and `POST /api/v1/app/auth/logout`.
 

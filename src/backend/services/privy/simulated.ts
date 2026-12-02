@@ -3,6 +3,7 @@ import { createHash, generateKeyPairSync, randomUUID, sign, type KeyObject } fro
 import { z } from "zod";
 
 import { policy } from "@/backend/config/policy";
+import { simulatedAddress } from "@/backend/services/wallets/simulated";
 import { InternalServerErrorException, NotFoundException } from "@/utils/exceptions";
 
 export type PrivyRuntime = {
@@ -87,7 +88,16 @@ export const simulatedPrivy = {
         iat,
         exp: iat + 3_600,
         cr: String(iat),
-        linked_accounts: JSON.stringify([{ type: "email", address: email.toLowerCase(), lv: iat }]),
+        linked_accounts: JSON.stringify([
+          { type: "email", address: email.toLowerCase(), lv: iat },
+          {
+            type: "wallet",
+            wallet_client_type: "privy",
+            chain_type: "ethereum",
+            address: simulatedAddress(sub, "evm"),
+            lv: iat,
+          },
+        ]),
       },
       privateKey,
     );

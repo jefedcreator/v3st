@@ -1,9 +1,11 @@
 import { progressManagedTransfer } from "./managed-transfers";
+import { transferWithPrivyCash } from "./privy-cash";
 import { Prisma, type ChainTransfer, type TransferPurpose, type TransferStatus, type TreasuryWallet, type Wallet } from "@/server/prisma";
 import { db, withTx, type Tx, type DbClient } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
 import { integrationModes } from "@/backend/integrations/beta-policy";
+import { chainIdForLedgerChain } from "@/backend/services/app/network";
 import { ledgerService } from "@/backend/services/ledger";
 import { transferReleased, transferReserved } from "@/backend/services/ledger/postings";
 import { jobService } from "@/backend/services/jobs";
@@ -261,6 +263,11 @@ class WalletService {
       const screened = await screeningService.screen(local.chain, local.toAddress);
       if (screened !== "allow") throw new PolicyViolation("SCREENING_DENIED");
       assertTransferPolicy(spec, { fromAddress: local.fromAddress, toAddress: local.toAddress, boundAddress: bound });
+      if (spec.from.kind === "user") {
+        return transferWithPrivyCash(spec.from.userId, chainIdForLedgerChain(local.chain), {
+          key: local.key, account: local.fromAddress, amount: spec.amount,
+        }, () => progressManagedTransfer(local));
+      }
       return progressManagedTransfer(local);
     }
     return withTx(async (tx) => {

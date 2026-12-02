@@ -43,6 +43,7 @@ async function main(): Promise<void> {
     sessionId: randomUUID(),
     issuedAt: new Date(),
     email: EMAIL,
+    walletAddress: null,
   };
   const { user } = await authService.signInWithPrivy(login, "sepolia-customer-smoke");
   console.log(`signed in ${EMAIL} as ${user.id}`);
@@ -71,6 +72,7 @@ async function main(): Promise<void> {
     user.id,
     DEPOSIT_KOBO,
     `smoke-deposit-${randomUUID()}`,
+    "bank_transfer",
   );
   await appCashService.completeBetaDeposit(user.id, deposit.id);
   const fundDeadline = Date.now() + 180_000;

@@ -1,5 +1,7 @@
-import { verifyAccessToken, verifyIdentityToken } from "@privy-io/node";
+import { isEmbeddedWalletLinkedAccount, verifyAccessToken, verifyIdentityToken } from "@privy-io/node";
+import { isAddress, zeroAddress } from "viem";
 
+import type { User } from "@/server/prisma";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
 import { ForbiddenException, UnauthorizedException } from "@/utils/exceptions";
@@ -11,7 +13,12 @@ export type PrivyLogin = {
   sessionId: string;
   issuedAt: Date;
   email: string;
+  walletAddress: string | null;
 };
+
+export function needsPrivyWallet(user: Pick<User, "identitySubject" | "privyWalletAddress">): boolean {
+  return user.identitySubject.startsWith("did:privy:") && !user.privyWalletAddress;
+}
 
 function decodePayload(token: string): Record<string, unknown> | null {
   const parts = token.split(".");
@@ -69,11 +76,16 @@ class PrivyAuthService {
     if (emailAccount?.type !== "email" || !emailAccount?.address) {
       throw new ForbiddenException("No email linked to this sign-in", "LOGIN_NOT_ALLOWED");
     }
+    const wallet = identityUser.linked_accounts.filter(isEmbeddedWalletLinkedAccount).find((account) =>
+      account.chain_type === "ethereum" && typeof account.address === "string" &&
+      isAddress(account.address, { strict: false }) && account.address !== zeroAddress,
+    );
     return {
       userId: access.user_id,
       sessionId: access.session_id,
       issuedAt: new Date(access.issued_at * 1_000),
       email: emailAccount.address.toLowerCase(),
+      walletAddress: wallet?.address.toLowerCase() ?? null,
     };
   }
 }

@@ -17,7 +17,8 @@ From 2026-11-19 to 2026-11-24, the feed's gaps reached 11 hours, weekends includ
 
 ## Order flow
 
-- **Deposit.** The quote, then Paystack hosted checkout, then server-side verification (test domain, reference, currency, amount). Then `vault.issue(paystack-deposit:<order>)` runs at the locked round. The ledger credits cash only after the receipt shows exactly the locked amount moving from the vault to the customer's account.
+- **Deposit.** The quote locks the customer's verified Privy embedded wallet address before hosted checkout. After server-side verification of the test domain, reference, currency and amount, `vault.issue(paystack-deposit:<order>)` uses the locked FX round. The ledger credits cash when the receipt confirms delivery of the locked amount from the vault to that address. Previously quoted deposits retain the recipient recorded on the order.
+- **Spending.** An authorized buy or withdrawal uses the funds available in its execution account and transfers any shortfall from the linked wallet. The shortfall transfer uses the same signed payload on a retry. Reconciliation checks both addresses for settlement tokens at the same confirmed block.
 - **Payout.**
   1. The quote leads to a managed escrow from the customer's account to the vault, then `openRedemption`.
   2. Then the Paystack recipient and transfer.
@@ -29,7 +30,7 @@ From 2026-11-19 to 2026-11-24, the feed's gaps reached 11 hours, weekends includ
 
 1. Follow the [local environment setup](../../README.md) with an isolated PostgreSQL database. Put a Paystack test secret key in the server environment as `PAYSTACK_SECRET_KEY` and set `PAYSTACK_CASH_ENABLED=1`.
 2. Start Anvil with `yarn testnet:start`, then deploy with `yarn testnet:deploy`. The deploy adds the mirror and vault and seeds a 100,000-dollar test reserve. It relays a synthetic ₦1,600 round, or Chainlink's live round with `yarn testnet:deploy --live-fx`.
-3. Use the synthetic beta identity and Paystack's published test card for checkout. Return to the deposit receipt and wait for the worker. Confirm the settled order, the credited balance and the vault's `Issued` event.
+3. Use the synthetic beta identity and Paystack's published test card for checkout. Return to the deposit receipt and wait for the worker. Confirm the settled order, the credited balance, the vault's `Issued` event and the settlement token balance at the recorded wallet address.
 4. Set up the published Zenith Bank test recipient (bank code `057`, account `1000000001`). Preview and submit a cash withdrawal. Confirm the escrow into the vault, `RedemptionOpened`, the verified Paystack transfer and `RedemptionPaid`.
 5. Synthetic fixtures cover duplicate webhooks, timeouts, late payments, payout failures and reversals. Paystack test transfers normally report success.
 

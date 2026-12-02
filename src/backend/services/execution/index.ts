@@ -21,7 +21,8 @@ import type {
   StrategyQuote,
 } from "@/backend/services/onchain/types";
 import { chainObject, chainTarget, publicClientOn, relayerOn, rpcOn, walletClientOn } from "@/backend/services/onchain/chains";
-import { manifestFor, verifyManifest } from "@/backend/services/onchain/manifests";
+import { manifestFor, settlementAssetKeyOn, verifyManifest } from "@/backend/services/onchain/manifests";
+import { withPrivyCash, type PrepareCash } from "@/backend/services/wallets/privy-cash";
 import { testnetWalletService } from "@/backend/services/wallets/testnet";
 import { canonicalJson, sha256Hex } from "@/utils";
 import { fromDbRaw, toDbRaw } from "@/utils/asset-units";
@@ -353,6 +354,25 @@ class ExecutionService {
 
     await this.assertDeployment(op);
 
+    if (op.authorizationId && (op.status === "prepared" || op.status === "signed")) {
+      const plan = this.planOf(op);
+      const chainId = plan.context.chainId;
+      const asset = settlementAssetKeyOn(chainId);
+      const inputs = "expectedInput" in plan ? [plan.expectedInput] : plan.maximumInputs;
+      const amount = inputs.find((input) => input.asset === asset)?.raw ?? 0n;
+      if (amount > 0n) {
+        return withPrivyCash(op.userId, chainId, async (prepare) => {
+          if (!prepare) return this.signAndBroadcast(op);
+          const current = await db.onchainOperation.findUniqueOrThrow({ where: { id: op.id } });
+          if (current.status !== "prepared" && current.status !== "signed") return;
+          await this.signAndBroadcast(current, { prepare, amount });
+        });
+      }
+    }
+    await this.signAndBroadcast(op);
+  }
+
+  private async signAndBroadcast(op: OnchainOperation, cash?: { prepare: PrepareCash; amount: bigint }): Promise<void> {
     if (op.status === "prepared") {
       const plan = this.planOf(op);
       const quote = this.quoteOf(op);
@@ -364,6 +384,10 @@ class ExecutionService {
       const nodeChainId = await client.getChainId();
       if (nodeChainId !== chainId || nodeChainId !== manifest.chainId) {
         throw new ServiceUnavailableException("Network unhealthy", "NETWORK_UNHEALTHY");
+      }
+      if (cash && op.authorizationId) {
+        await authorizationService.assertActive(db, op.userId, op.authorizationId);
+        await cash.prepare({ key: op.id, account: await accountAddressFor(db, op), amount: cash.amount });
       }
       await withTx(async (tx) => {
         await lockRows(tx, "onchain_operations", [op.id]);
@@ -411,7 +435,7 @@ class ExecutionService {
         });
       }, { timeoutMs: 30_000 });
     }
-    await this.broadcast(operationId);
+    await this.broadcast(op.id);
   }
 
   private async broadcast(operationId: string): Promise<void> {

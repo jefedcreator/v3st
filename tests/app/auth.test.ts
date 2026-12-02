@@ -87,6 +87,31 @@ describe("customer sign-in with Privy email codes", () => {
     expect(testAccount.status).toBe(200);
   });
 
+  it("binds a verified embedded Ethereum address for an existing customer", async () => {
+    const key = privyTestKeys();
+    useSandboxMode(key);
+    const identity = { key, email: "wallet-claim@v3st.test", userId: "did:privy:wallet-claim" };
+    const claim = { type: "wallet", wallet_client_type: "privy", chain_type: "ethereum", lv: 1_700_000_000 };
+    const address = "0x00000000000000000000000000000000000AbCDe";
+    const alternate = "0x0000000000000000000000000000000000001234";
+    const load = () => db.user.findUniqueOrThrow({ where: { email: identity.email } });
+
+    expect((await signInWithTokens(sandboxTestTokens({ ...identity, extraLinkedAccounts: [
+      { ...claim, wallet_client_type: "metamask", address: alternate },
+      { ...claim, chain_type: "solana", address: alternate },
+    ] }))).status).toBe(200);
+    const existing = await load();
+    expect(existing.privyWalletAddress).toBeNull();
+
+    expect((await signInWithTokens(sandboxTestTokens({ ...identity, extraLinkedAccounts: [
+      { ...claim, address },
+    ] }))).status).toBe(200);
+    expect(await load()).toMatchObject({ id: existing.id, privyWalletAddress: address.toLowerCase() });
+
+    await signInWithTokens(sandboxTestTokens({ ...identity, extraLinkedAccounts: [{ ...claim, address: alternate }] }));
+    expect((await load()).privyWalletAddress).toBe(address.toLowerCase());
+  });
+
   it("requires an email account linked to the verified Privy identity", async () => {
     const keys = privyTestKeys();
     useSandboxMode(keys);

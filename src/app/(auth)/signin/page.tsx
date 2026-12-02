@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { env } from "@/env";
+import { needsPrivyWallet } from "@/backend/services/privy";
+import { paystackCashConfigured } from "@/backend/services/ramp/paystack/config";
 import { Logo } from "@/components/logo";
 import { Badge } from "@/primitives";
 import { SigninPanel } from "@/components/app/signin/signin-panel";
@@ -20,7 +22,8 @@ export default async function SigninPage({
   const params = await searchParams;
   const next = params.next ?? null;
   const user = await getCurrentCustomer();
-  if (user !== null) {
+  const refreshWalletClaim = user !== null && needsPrivyWallet(user) && paystackCashConfigured();
+  if (user !== null && !refreshWalletClaim) {
     redirect(safeNext(next));
   }
   const signedOut = params["signed-out"] === "1";
@@ -35,6 +38,7 @@ export default async function SigninPage({
         appId={env.PRIVY_APP_ID ?? null}
         next={next}
         signedOut={signedOut}
+        refreshWalletClaim={refreshWalletClaim}
       />
     </div>
   );

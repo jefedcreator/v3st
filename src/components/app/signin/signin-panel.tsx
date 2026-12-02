@@ -18,11 +18,13 @@ export function SigninPanel({
   appId,
   next,
   signedOut,
+  refreshWalletClaim,
 }: {
   mode: PrivyMode;
   appId: string | null;
   next: string | null;
   signedOut: boolean;
+  refreshWalletClaim: boolean;
 }) {
   return (
     <div className="flex w-full flex-col gap-6">
@@ -42,7 +44,7 @@ export function SigninPanel({
         <p className="text-muted-foreground text-sm">Sign-in isn&apos;t set up on this server yet.</p>
       )}
       {mode === "sandbox" && appId !== null && (
-        <PrivySignin appId={appId} next={next} signedOut={signedOut} />
+        <PrivySignin appId={appId} next={next} signedOut={signedOut} refreshWalletClaim={refreshWalletClaim} />
       )}
       <BetaLine />
     </div>
