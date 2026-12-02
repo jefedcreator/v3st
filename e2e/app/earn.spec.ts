@@ -26,7 +26,8 @@ test("join stays disabled until the risks are ticked, then completes", async ({ 
   await expect(confirm).toBeEnabled();
   await confirm.click();
 
-  await expect(page.getByText(/Joining|Active/i).first()).toBeVisible({ timeout: 60_000 });
+  // The next test quotes against the same pool after this join settles.
+  await expect(page.getByText("Active", { exact: true })).toBeVisible({ timeout: 60_000 });
 });
 
 test("withdraw works once the position is active", async ({ page }) => {
