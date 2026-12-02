@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { ImageResponse } from "next/og";
-import { z } from "zod";
 
 import { stockProfileBySlug } from "@/backend/content/stock-profiles";
 import {
@@ -10,7 +9,12 @@ import {
   queryValidatorMiddleware,
   withMiddleware,
 } from "@/backend/middleware";
-import { chartQuerySchema } from "@/backend/validators/app/catalog.validator";
+import {
+  stockCardPathSchema,
+  stockCardQuerySchema,
+  type StockCardPathSchema,
+  type StockCardQuerySchema,
+} from "@/backend/validators/app/catalog.validator";
 import { chartPath } from "@/components/app/stocks/chart-path";
 import { readPublicChart, readPublicStockPrice, readStockListing } from "@/server/app/reads";
 import {
@@ -22,20 +26,6 @@ import {
 } from "@/server/app/stock-share";
 import { CHART_RANGE_PERIODS } from "@/utils/chart-range";
 import { NotFoundException } from "@/utils/exceptions";
-
-// The image route uses a company slug in the shared [id] segment.
-const stockCardPathSchema = z.object({
-  id: z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-}).strict();
-
-const stockCardQuerySchema = chartQuerySchema.extend({
-  // The legacy alias `twitter` stays: it is baked into URLs crawlers cached.
-  format: z.enum(["landscape", "twitter"]).optional(),
-});
-
-type StockCardQuery = z.infer<typeof stockCardQuerySchema>;
-
-type StockCardPath = z.infer<typeof stockCardPathSchema>;
 
 // ImageResponse renders outside the page, so next/font cannot supply Archivo.
 const FONT_FAMILY = "Archivo";
@@ -77,7 +67,7 @@ async function logoDataUri(logoPath: string, origin: string): Promise<string | n
   }
 }
 
-export const GET = withMiddleware<null, StockCardPath, StockCardQuery>(
+export const GET = withMiddleware<null, StockCardPathSchema, StockCardQuerySchema>(
   async (request) => {
     const profile = stockProfileBySlug(request.params!.id);
     if (!profile?.logoPath) throw new NotFoundException("Stock not found");

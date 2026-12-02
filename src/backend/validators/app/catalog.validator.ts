@@ -14,3 +14,18 @@ export const chartQuerySchema = z
   })
   .strict();
 export type ChartQuerySchema = z.infer<typeof chartQuerySchema>;
+
+// The share card lives under the stocks [id] segment but takes a company slug,
+// not a row id.
+export const stockCardPathSchema = z
+  .object({
+    id: z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  })
+  .strict();
+export type StockCardPathSchema = z.infer<typeof stockCardPathSchema>;
+
+export const stockCardQuerySchema = chartQuerySchema.extend({
+  // The legacy alias `twitter` stays: it is baked into URLs crawlers cached.
+  format: z.enum(["landscape", "twitter"]).optional(),
+});
+export type StockCardQuerySchema = z.infer<typeof stockCardQuerySchema>;

@@ -20,6 +20,7 @@ import { appOnboardingService } from "@/backend/services/app/onboarding";
 import { appOrdersService } from "@/backend/services/app/orders";
 import { appProfileService } from "@/backend/services/app/profile";
 import { appSessionService } from "@/backend/services/app/session";
+import { cuidSchema } from "@/backend/validators/index.validator";
 import { NotFoundException } from "@/utils/exceptions";
 import type {
   AppActivityDetailDto,
@@ -153,8 +154,12 @@ export const readStockListing = cache(async (ticker: string) =>
   }),
 );
 
+// A canonical id the stock's page redirects to its slug, a non-cuid segment no
+// such stock. Non-cuid segments predicate every id lookup, so they are never queried.
 export const readStockAlias = cache(async (id: string) =>
-  catching("stock-alias", () => appCatalogService.canonicalSlug(id)),
+  cuidSchema.safeParse(id).success
+    ? catching("stock-alias", () => appCatalogService.canonicalSlug(id))
+    : null,
 );
 
 export const readPublicStockPrice = cache(async (stock: Stock) =>

@@ -3,7 +3,6 @@ import { notFound, permanentRedirect } from "next/navigation";
 
 import { stockProfileBySlug, type StockProfile } from "@/backend/content/stock-profiles";
 import type { AuthenticatedUser } from "@/backend/middleware/types";
-import { cuidSchema } from "@/backend/validators/index.validator";
 import { AppError } from "@/components/app/app-error";
 import { PublicStockPage } from "@/components/app/stocks/public-stock-page";
 import { StockPage } from "@/components/app/stocks/stock-page";
@@ -106,7 +105,6 @@ export default async function StockDetailPage({ params, searchParams }: PageProp
   const range = await chartRangeOf(searchParams);
   const profile = stockProfileBySlug(slug);
   if (!profile) {
-    if (!cuidSchema.safeParse(slug).success) notFound();
     const canonicalSlug = await readStockAlias(slug);
     if (canonicalSlug !== null) permanentRedirect(withChartRange(stockHref(canonicalSlug), range));
     const user = await getCurrentCustomer();

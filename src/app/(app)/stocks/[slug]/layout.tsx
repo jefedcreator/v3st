@@ -2,9 +2,10 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { stockProfileBySlug } from "@/backend/content/stock-profiles";
-import { cuidSchema } from "@/backend/validators/index.validator";
 import { readStock, readStockAlias, readStockListing } from "@/server/app/reads";
 import { getCurrentCustomer } from "@/server/app/session";
+
+//codex resume 01a2331e-1963-7f40-be51-98ded49791a7
 
 export default async function StockDetailLayout({
   children,
@@ -18,7 +19,6 @@ export default async function StockDetailLayout({
   const profile = stockProfileBySlug(slug);
   if (profile?.logoPath != null) return children;
   if (!profile) {
-    if (!cuidSchema.safeParse(slug).success) notFound();
     if ((await readStockAlias(slug)) !== null) return children;
   }
 
