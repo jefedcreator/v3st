@@ -72,8 +72,13 @@ export function collectCopy(dirs: string[]): string[] {
         }
         return;
       }
-      if (ts.isTemplateLiteral(node)) {
-        copy.push(node.getText(sf));
+      if (ts.isNoSubstitutionTemplateLiteral(node)) {
+        copy.push(node.text);
+        return;
+      }
+      if (ts.isTemplateExpression(node)) {
+        copy.push([node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(" "));
+        for (const span of node.templateSpans) visit(span.expression, insideJsxAttribute);
         return;
       }
       node.forEachChild((child) => visit(child, insideJsxAttribute));

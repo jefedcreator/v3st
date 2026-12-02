@@ -189,7 +189,7 @@ test("public stock pages have a company-specific share preview", async ({ page }
 
     // A stock result for search engines: the company, and its figures only
     // when the page has some, never a made-up ₦0.
-    const ld = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    const ld = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html);
     expect(ld).not.toBeNull();
     const data = JSON.parse(ld![1]!) as {
       "@type": string;
@@ -200,7 +200,7 @@ test("public stock pages have a company-specific share preview", async ({ page }
     };
     expect(data).toMatchObject({ "@type": "Corporation", url });
     expect(data.name).toBe(title.replace(/ \([A-Z]+\)$/, ""));
-    expect(data.tickerSymbol).toBe(title.match(/\(([A-Z]+)\)$/)![1]);
+    expect(data.tickerSymbol).toBe(/\(([A-Z]+)\)$/.exec(title)![1]);
 
     // The square is the card every interacti product shares, and it leads;
     // the landscape follows for the clients that pick by best fit.

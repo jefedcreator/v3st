@@ -43,7 +43,7 @@ it.each([
     const png = Buffer.from(await response.arrayBuffer());
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, height]);
     // Satori tries to fetch a fallback font when the selected face lacks a glyph.
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([`${origin}/stocks/amzn.svg`]);
+    expect(fetchMock.mock.calls.map(([input]) => new Request(input).url)).toEqual([`${origin}/stocks/amzn.svg`]);
   } finally {
     fetchMock.mockRestore();
   }
