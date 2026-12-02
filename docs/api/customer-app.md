@@ -10,7 +10,7 @@ The customer-facing API for the V3ST app. Every route lives under `src/app/api/v
 - **Wire format:**
   - naira as integer-string **kobo** in `*_kobo`;
   - shares as integer-string **millionths** in `shares_micro`;
-  - US prices as integer-string **micro-dollars** in `*_usd_micro`;
+  - USD prices and balances as integer-string **micro-dollars** in `*_usd_micro`;
   - signed integer **basis points** in `*_bps`;
   - ISO-8601 times in `*_at` (dates as `YYYY-MM-DD` in `*_on`);
   - support references formatted `V3-XXXX-XXXX` (Crockford base32).
@@ -96,11 +96,13 @@ Charts for public companies use real exchange history from Twelve Data (`TWELVE_
 | `GET /api/v1/app/stocks/[id]/chart?range=1D` | query | price series |
 | `PUT` / `DELETE /api/v1/app/watchlist/[id]` | path = stock id | `{ on_watchlist }` (idempotent) |
 | `GET /api/v1/app/holdings` | — | positions valued in kobo |
-| `GET /api/v1/app/home` | — | totals, 24h change, cash, earn, earnings, open orders, action items, greeting |
+| `GET /api/v1/app/home` | — | totals, 24h change, cash, `balance_usd_micro`, earn, earnings, open orders, action items, greeting |
 | `POST /api/v1/app/orders/preview` | `{ stock_id, side, amount_kobo }` (≥ 100000) or `{ stock_id, side: "sell", sell_all: true }`; a buy may add `pay_with: "cash" \| "bank_transfer"` (default: cash when it covers the amount) | preview with fees; `executes` is `now`, `when_prices_update` or `after_your_transfer` |
 | `POST /api/v1/app/orders` | `{ preview_id, pin }` + idempotency key | placed order |
 | `GET` / `DELETE /api/v1/app/orders/[id]` | — | order detail / cancel while waiting |
 | `POST /api/v1/app/beta/orders/[id]/complete-transfer` | — (beta) | marks a pay-by-transfer order's test transfer paid |
+
+Home reports the linked Privy account's test-dollar balance in `balance_usd_micro`. A missing link or failed balance read returns `null`.
 
 ### Earn and earnings
 

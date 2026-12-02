@@ -11,6 +11,7 @@ function home(overrides: Partial<AppHomeDto> = {}): AppHomeDto {
     as_of: "2026-11-19T13:20:00Z",
     change_24h_kobo: null,
     cash: { available_kobo: null, on_hold_kobo: null, incoming_kobo: null, as_of: "2026-11-19T13:20:00Z" },
+    balance_usd_micro: null,
     invested_kobo: null,
     earn_kobo: null,
     earnings: { this_week_kobo: null, next_payout_on: "2026-11-20", choice: "unset" },

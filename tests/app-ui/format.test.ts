@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as landing from "@/components/landing/format";
+import { usdBalanceText } from "@/primitives/money-text";
 import {
   countdown, formatChangeBps, formatLagosDateTime, formatLagosDay, formatLagosTime,
   formatNaira, formatShares, formatSignedNaira, lagosDayLabel, parseNairaInput,
@@ -23,6 +24,13 @@ describe("money", () => {
     expect(formatShares("2500000")).toBe("2.5 shares");
     expect(formatShares("1")).toBe("0.000001 shares");
     expect(formatShares("12345678900000")).toBe("12,345,678.9 shares");
+  });
+  it("shows exact USD balances and distinguishes zero from unavailable", () => {
+    expect(usdBalanceText(null)).toBe("—");
+    expect(usdBalanceText("0")).toBe("$0.00");
+    expect(usdBalanceText("1")).toBe("$0.000001");
+    expect(usdBalanceText("1237500000")).toBe("$1,237.50");
+    expect(usdBalanceText("12375000")).toBe("$12.375");
   });
   it("parses typed naira into exact kobo", () => {
     expect(parseNairaInput("₦12,500.50")).toBe("1250050");

@@ -1,3 +1,5 @@
+import { getAddress } from "viem";
+
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
 import { policy } from "@/backend/config/policy";
@@ -6,13 +8,16 @@ import { appAutomationsService } from "@/backend/services/app/automations";
 import { appCashService } from "@/backend/services/app/cash";
 import { firstNameOf, formatNaira, toKobo } from "@/backend/services/app/format";
 import { appHoldingsService } from "@/backend/services/app/holdings";
+import { customerChainId } from "@/backend/services/app/network";
 import { appOnboardingService } from "@/backend/services/app/onboarding";
 import { appOrdersService } from "@/backend/services/app/orders";
 import { bankAccountService } from "@/backend/services/bank-accounts";
 import { earningsService } from "@/backend/services/earnings";
+import { readTokenBalance } from "@/backend/services/execution/receipts";
 import { lagosDayStart, lagosParts, lagosWeek } from "@/backend/services/jobs/schedule";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
+import { settlementAssetKeyOn } from "@/backend/services/onchain/manifests";
 import { ratesService } from "@/backend/services/rates";
 import { strategyService } from "@/backend/services/strategies";
 import { stockHistory } from "@/backend/services/stocks/history";
@@ -21,6 +26,16 @@ import type { Rate } from "@/utils/money";
 import type { AppActionItemDto, AppHomeDto } from "@/types/app";
 
 export type { AppActionItemDto, AppHomeDto } from "@/types/app";
+
+async function readUsdBalance(address: string | null): Promise<string | null> {
+  if (address === null) return null;
+  try {
+    const asset = settlementAssetKeyOn(customerChainId());
+    return (await readTokenBalance(asset, getAddress(address))).toString();
+  } catch {
+    return null;
+  }
+}
 
 // The next Friday in Lagos (the weekly payout day), as YYYY-MM-DD.
 export function nextPayoutDate(at: Date): string {
@@ -45,8 +60,11 @@ class AppHomeService {
       rate = null;
     }
 
-    const cash = await appCashService.balance(userId);
-    const holdings = await appHoldingsService.list(userId);
+    const [cash, holdings, balanceUsdMicro] = await Promise.all([
+      appCashService.balance(userId),
+      appHoldingsService.list(userId),
+      readUsdBalance(user.privyWalletAddress),
+    ]);
 
     let investedKobo = 0n;
     let anyHoldingUnpriced = false;
@@ -201,6 +219,7 @@ class AppHomeService {
       as_of: at.toISOString(),
       change_24h_kobo: change24h === null ? null : change24h.toString(),
       cash,
+      balance_usd_micro: balanceUsdMicro,
       // Unknown when no holding could be valued (e.g. rates are down); a partial
       // sum of the valued holdings otherwise, flagged by total_status.
       invested_kobo:

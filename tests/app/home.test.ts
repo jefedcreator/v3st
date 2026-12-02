@@ -11,6 +11,7 @@ import type { AppOrderPreviewDto } from "@/types/app";
 import { now } from "@/backend/clock";
 import { appActivityService } from "@/backend/services/app/activity";
 import { authService } from "@/backend/services/auth";
+import * as receipts from "@/backend/services/execution/receipts";
 import { lagosWeek } from "@/backend/services/jobs/schedule";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
@@ -101,6 +102,20 @@ describe("customer home and holdings", () => {
       expect(read?.activity).toBeNull();
     } finally {
       activity.mockRestore();
+    }
+  });
+
+  it("shows naira cash when the linked USD balance cannot be read", async () => {
+    const { cookie, userId } = await signInCustomer("home-usd-error@v3st.test");
+    await fundCash(userId, 10_000_000n, "testnet");
+    const balance = vi.spyOn(receipts, "readTokenBalance")
+      .mockRejectedValueOnce(new Error("Balance read failed"));
+    try {
+      const home = await getHome(cookie);
+      expect(home.balance_usd_micro).toBeNull();
+      expect(BigInt(home.cash.available_kobo!)).toBeGreaterThan(0n);
+    } finally {
+      balance.mockRestore();
     }
   });
 

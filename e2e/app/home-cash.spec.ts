@@ -4,6 +4,8 @@ const address = () => email("homecash");
 
 test("the empty line shows the Now marker and the add money prompt", async ({ page }) => {
   await readyAccount(page, address());
+  await expect(page.getByText("Cash ₦0 available", { exact: true })).toBeVisible();
+  await expect(page.getByText("USD balance $0.00", { exact: true })).toBeVisible();
   await expect(page.getByText(/Now ·/)).toBeVisible();
   await expect(page.getByText("Add money to get started.")).toBeVisible();
 });

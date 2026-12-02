@@ -265,6 +265,7 @@ export type AppHomeDto = {
   as_of: string;
   change_24h_kobo: string | null;
   cash: AppCashDto;
+  balance_usd_micro: string | null;
   invested_kobo: string | null;
   earn_kobo: string | null;
   earnings: { this_week_kobo: string | null; next_payout_on: string; choice: "payout" | "reinvest" | "unset" };

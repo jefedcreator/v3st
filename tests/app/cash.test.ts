@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET as cashGET } from "@/app/api/v1/app/cash/route";
+import { GET as homeGET } from "@/app/api/v1/app/home/route";
 import { POST as depositsPOST } from "@/app/api/v1/app/cash/deposits/route";
 import { GET as depositGET } from "@/app/api/v1/app/cash/deposits/[id]/route";
 import { POST as betaCompletePOST } from "@/app/api/v1/app/beta/deposits/[id]/complete/route";
@@ -30,7 +31,7 @@ import { rampKeys } from "@/backend/services/ramp/paystack/vault";
 import { onchainChecks } from "@/backend/services/reconciliation/onchain";
 import { executionAccounts } from "@/backend/services/wallets/execution-accounts";
 import { db } from "@/server/db";
-import type { AppDepositMethod, AppOrderDto, AppOrderPreviewDto } from "@/types/app";
+import type { AppDepositMethod, AppHomeDto, AppOrderDto, AppOrderPreviewDto } from "@/types/app";
 import { getAddress } from "viem";
 
 import { callAppRoute, ORIGIN, readyCustomer, signInCustomer } from "../helpers/app";
@@ -224,6 +225,13 @@ describe("customer cash", () => {
       expect(await chain.settlementBalance(embeddedWallet)).toBe(order.usdAmount);
       expect(await chain.settlementBalance(account.accountAddress)).toBe(0n);
       expect(await cash()).toBe(order.usdAmount);
+      const home = await callAppRoute(homeGET, {
+        method: "GET", url: `${ORIGIN}/api/v1/app/home`, cookie,
+      });
+      expect(home.status).toBe(200);
+      const dashboard = dataOf<AppHomeDto>(home.json);
+      expect(dashboard.balance_usd_micro).toBe(order.usdAmount?.toString());
+      expect(BigInt(dashboard.cash.available_kobo!)).toBeGreaterThan(0n);
 
       const { stock, token } = await makeTestnetStock({ symbol: "TSTA", referencePriceMicroUsd: 2_000_000n });
       await chain.seedO1Pool(token, 1_000_000_000_000n, 500_000n * 10n ** 18n);
