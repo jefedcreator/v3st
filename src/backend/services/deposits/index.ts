@@ -83,7 +83,7 @@ class DepositService {
       throw new ServiceUnavailableException("The payment sandbox is unavailable.", "RAIL_UNAVAILABLE");
     }
     if (!usePaystack && fundingChain === "testnet") await testnetWalletService.ensureExecutionAccount(userId);
-    if (fundingChain === "basesepolia") await executionAccounts.ensure(userId, 84532);
+    if (!usePaystack && fundingChain === "basesepolia") await executionAccounts.ensure(userId, 84532);
     const bankAccount = await bankAccountService.getActiveRow(userId);
     if (!bankAccount) {
       throw new ForbiddenException(
@@ -95,10 +95,25 @@ class DepositService {
       throw new ServiceUnavailableException("The payment sandbox is unavailable.", "RAIL_UNAVAILABLE");
     }
     const provider = usePaystack ? rampRegistry.get("paystack") : await rampRegistry.selectForNewOrder("in");
-    if (usePaystack) this.paystackAdapter(provider);
-    const estimatedUsd = usePaystack
-      ? null
-      : ngnToUsd(body.ngn_amount, (await ratesService.display()).depositRate, "floor");
+    let paystackQuote = null;
+    if (usePaystack) {
+      try {
+        paystackQuote = await this.paystackQuoteData(
+          { chain: fundingChain, userId, ngnAmount: body.ngn_amount },
+          this.paystackAdapter(provider),
+        );
+      } catch (error) {
+        if (error instanceof ProviderError && error.code === "AMOUNT_OUT_OF_RANGE") {
+          throw new UnprocessableEntityException("Check the amount and try again.", "AMOUNT_OUT_OF_RANGE");
+        }
+        if (error instanceof ProviderError || error instanceof RetryableError) {
+          throw new ServiceUnavailableException("The payment sandbox is unavailable.", "RAIL_UNAVAILABLE");
+        }
+        throw error;
+      }
+    }
+    const estimatedUsd = paystackQuote?.usdAmount ??
+      ngnToUsd(body.ngn_amount, (await ratesService.display()).depositRate, "floor");
 
     const created = await withTx(async (tx) => {
       await lockRows(tx, "users", [userId]);
@@ -107,15 +122,13 @@ class DepositService {
         this.assertDepositReplay(existing, requestHash);
         return { order: existing, created: false };
       }
-      if (estimatedUsd !== null) {
-        await complianceService.assertCanTransact(tx, {
-          userId,
-          direction: "in",
-          ngnAmount: body.ngn_amount,
-          usdAmount: estimatedUsd,
-          at: now(),
-        });
-      }
+      await complianceService.assertCanTransact(tx, {
+        userId,
+        direction: "in",
+        ngnAmount: body.ngn_amount,
+        usdAmount: estimatedUsd,
+        at: now(),
+      });
       const order = await tx.rampOrder.create({
         data: {
           userId,
@@ -131,6 +144,7 @@ class DepositService {
           ngnAmount: body.ngn_amount,
           chain: fundingChain,
           stockId: stock?.id ?? null,
+          ...paystackQuote,
         },
       });
       await jobService.enqueue(tx, {
@@ -206,16 +220,34 @@ class DepositService {
     return provider.paystackDeposits;
   }
 
+  private async paystackQuoteData(
+    { chain, ngnAmount, userId }: Pick<RampOrder, "chain" | "ngnAmount" | "userId">,
+    adapter: PaystackDeposits,
+  ) {
+    if (!isManagedChain(chain)) throw new RetryableError("PAYSTACK_ORDER_INVALID");
+    const chainId = chainIdForLedgerChain(chain);
+    const quote = await adapter.quote(chainId, ngnAmount);
+    if (quote.ngnAmount !== ngnAmount || quote.usdAmount <= 0n ||
+        quote.source.chainId !== chainId || quote.expiresAt <= now()) {
+      throw new RetryableError("PAYSTACK_QUOTE_INVALID");
+    }
+    const { accountAddress } = await executionAccounts.ensure(userId, chainId);
+    return {
+      feeNgn: quote.feeNgn,
+      usdAmount: quote.usdAmount,
+      rateKobo: quote.rate.kobo,
+      rateMicroUsd: quote.rate.microUsd,
+      quoteFeedAddress: quote.source.feedAddress,
+      quoteRoundId: quote.source.roundId.toString(),
+      quoteObservedAt: quote.source.observedAt,
+      expiresAt: quote.expiresAt,
+      depositRecipient: accountAddress,
+    };
+  }
+
   private async lockPaystackQuote(order: RampOrder, adapter: PaystackDeposits): Promise<RampOrder> {
     try {
-      if (!isManagedChain(order.chain)) throw new RetryableError("PAYSTACK_ORDER_INVALID");
-      const chainId = chainIdForLedgerChain(order.chain);
-      const quote = await adapter.quote(chainId, order.ngnAmount);
-      if (quote.ngnAmount !== order.ngnAmount || quote.usdAmount <= 0n ||
-          quote.source.chainId !== chainId || quote.expiresAt <= now()) {
-        throw new RetryableError("PAYSTACK_QUOTE_INVALID");
-      }
-      const { accountAddress } = await executionAccounts.ensure(order.userId, chainId);
+      const quote = await this.paystackQuoteData(order, adapter);
       return await withTx(async (tx) => {
         const current = await orderService.loadForUpdate(tx, order.id);
         if (current.expiresAt || current.status !== "created") return current;
@@ -229,17 +261,7 @@ class DepositService {
         });
         return tx.rampOrder.update({
           where: { id: current.id },
-          data: {
-            feeNgn: quote.feeNgn,
-            usdAmount: quote.usdAmount,
-            rateKobo: quote.rate.kobo,
-            rateMicroUsd: quote.rate.microUsd,
-            quoteFeedAddress: quote.source.feedAddress,
-            quoteRoundId: quote.source.roundId.toString(),
-            quoteObservedAt: quote.source.observedAt,
-            expiresAt: quote.expiresAt,
-            depositRecipient: accountAddress,
-          },
+          data: quote,
         });
       });
     } catch (error) {

@@ -1,6 +1,7 @@
 import type { RampOrder, User } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
+import { customerErrorFor } from "@/backend/services/app/copy";
 import { customerReference, toKobo } from "@/backend/services/app/format";
 import { customerChain, customerChainId } from "@/backend/services/app/network";
 import { appOnboardingService } from "@/backend/services/app/onboarding";
@@ -49,8 +50,14 @@ export function depositProgress(
       };
     case "refunded":
       return { status: "failed", title: "Transfer returned" };
-    case "failed":
+    case "failed": {
+      const reason = order.failureReason;
+      if (order.provider === "paystack" && (reason === "LIMIT_EXCEEDED" || reason === "KYC_REQUIRED" ||
+          reason === "TRAVEL_RULE_DATA_MISSING" || reason === "AMOUNT_OUT_OF_RANGE")) {
+        return { status: "failed", title: customerErrorFor(reason).message };
+      }
       return { status: "failed", title: "Transfer didn't go through" };
+    }
     default:
       return { status: "processing", title: "Adding to your cash" };
   }

@@ -59,14 +59,24 @@ export function AddMoneyDialog({
     try {
       const method = paystackAvailable ? payWith : "bank_transfer";
       const deposit = await appApi.cash.createDeposit(kobo, key, method);
-      if (deposit.collection_instruction?.kind === "hosted_checkout") {
-        const href = paystackCheckoutHref(deposit.collection_instruction.checkout_url);
-        if (href === null) {
-          setError("Couldn’t open Paystack checkout. Please try again.");
+      if (method === "paystack") {
+        if (deposit.collection_instruction?.kind === "hosted_checkout") {
+          const href = paystackCheckoutHref(deposit.collection_instruction.checkout_url);
+          if (href === null) {
+            setError("Couldn’t open Paystack checkout. Please try again.");
+            return;
+          }
+          window.location.assign(href);
           return;
         }
-        window.location.assign(href);
-        return;
+        if (deposit.status === "failed" || deposit.status === "cancelled") {
+          setError(deposit.title);
+          return;
+        }
+        if (deposit.status === "waiting") {
+          setError("Paystack checkout is still getting ready. Select Continue to try again.");
+          return;
+        }
       }
 
       onOpenChange(false);

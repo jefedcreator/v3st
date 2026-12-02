@@ -64,6 +64,10 @@ class ComplianceService {
       userId: input.userId,
       direction: input.direction,
       status: { notIn: [...CLOSED_STATUSES] },
+      // Older Paystack drafts start counting when their quote passes these checks.
+      NOT: {
+        AND: [{ kind: "deposit" }, { provider: "paystack" }, { status: "created" }, { expiresAt: null }],
+      },
     };
     if (input.existingOrderId) baseWhere.id = { not: input.existingOrderId };
     const daySum = await tx.rampOrder.aggregate({

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@/server/prisma";
 import { db } from "@/server/db";
 import { now } from "@/backend/clock";
+import { policy } from "@/backend/config/policy";
 import { controlsService } from "@/backend/services/controls";
 import { appActivityService } from "@/backend/services/app/activity";
 import { appCashService } from "@/backend/services/app/cash";
@@ -399,6 +400,51 @@ describe("Paystack test deposits", () => {
 
     await expect(depositService.progress(retry.deposit.id)).resolves.toBeUndefined();
     expect(synthetic.mint).not.toHaveBeenCalled();
+  });
+
+  it("returns a quote error without creating a deposit, then starts checkout on retry", async () => {
+    const synthetic = await installSyntheticPaystack();
+    const key = randomUUID();
+    synthetic.quote.mockRejectedValueOnce(new ProviderError("transient", "FX_STALE_OBSERVATION"));
+
+    await expect(synthetic.create(key, "testnet", "paystack")).rejects.toMatchObject({
+      statusCode: 503, code: "RAIL_UNAVAILABLE",
+    });
+    expect(await db.rampOrder.count({ where: { userId: ada.id } })).toBe(0);
+    expect(synthetic.initializePayment).not.toHaveBeenCalled();
+
+    const retry = await synthetic.create(key, "testnet", "paystack");
+    expect(retry.deposit.collection_instruction).toEqual({ kind: "hosted_checkout", checkout_url: checkoutUrl });
+  });
+
+  it("checks deposit limits before saving and excludes unquoted legacy attempts", async () => {
+    const synthetic = await installSyntheticPaystack();
+    await db.user.update({ where: { id: ada.id }, data: { kycTier: 1 } });
+    const legacy = await db.rampOrder.create({
+      data: {
+        userId: ada.id, kind: "deposit", direction: "in", provider: "paystack",
+        providerMode: "sandbox", settlementModel: "direct_chain", chain: "testnet",
+        ngnAmount: policy.compliance.limits.tier1.dayKobo, createdAt: now(),
+        providerRef: `v3st-${randomUUID()}`, idempotencyKey: randomUUID(), requestHash: "legacy",
+      },
+    });
+
+    const { deposit } = await synthetic.create(randomUUID(), "testnet", "paystack");
+    expect(deposit.collection_instruction).toEqual({ kind: "hosted_checkout", checkout_url: checkoutUrl });
+
+    await expect(depositService.create(
+      ada.id,
+      { ngn_amount: policy.compliance.limits.tier1.dayKobo, pay_with: "paystack" },
+      randomUUID(),
+      { chain: "testnet", paystackCash: true },
+    )).rejects.toMatchObject({ statusCode: 409, code: "LIMIT_EXCEEDED" });
+    expect(await db.rampOrder.count({ where: { userId: ada.id } })).toBe(2);
+
+    await depositService.progress(legacy.id);
+    expect(synthetic.initializePayment).toHaveBeenCalledTimes(1);
+    expect(await appActivityService.get(ada.id, `dep_${legacy.id}`)).toMatchObject({
+      status: "failed", title: "This is above your current limit.",
+    });
   });
 
   it("expires a lost checkout after an accepted timeout and duplicate, then refunds any payment", async () => {

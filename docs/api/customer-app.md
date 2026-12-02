@@ -67,7 +67,7 @@ Every customer response, errors included, passes `findCustomerLeaks` (`src/backe
 
 Use `pay_with: "bank_transfer"` for bank instructions in `pay_to`, or `pay_with: "paystack"` for hosted checkout. An omitted method uses Paystack when enabled and bank transfer otherwise. The same idempotency key must retain the chosen method and amount. An explicit Paystack request returns an unavailable error when Paystack is disabled.
 
-A Paystack deposit that can accept payment sets `pay_to` to `null` and includes `collection_instruction: { kind: "hosted_checkout", checkout_url }`. After checkout, the receipt reports payment progress while the worker verifies the deposit. Poll the deposit or receipt for settlement.
+A new Paystack deposit passes quote and account-limit checks before it is recorded. If checkout is still being initialized, retry the request with the same idempotency key. A Paystack deposit that can accept payment sets `pay_to` to `null` and includes `collection_instruction: { kind: "hosted_checkout", checkout_url }`. After checkout, the receipt reports payment progress while the worker verifies the deposit. Poll the deposit or receipt for settlement.
 
 ### Catalog, holdings, home, orders
 
