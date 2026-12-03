@@ -116,11 +116,12 @@ async function setupWorld(email: string) {
   const block = await publicClientFor().getBlock({ blockTag: "latest" });
   setNow(new Date(Math.max(Date.now(), Number(block.timestamp) * 1000)).toISOString());
   ratesService.clearCache();
-  await touchReference(stock.id);
   const customer = await readyCustomer(email);
   const ref = await testnetWalletService.ensureExecutionAccount(customer.userId);
   await handle.mintSettlement(ref.accountAddress, 1_000_000_000n);
   await fundCash(customer.userId, 100_000_000n, "testnet");
+  // Onboarding drains background jobs and can advance the test clock.
+  await touchReference(stock.id);
   return { handle, stock, token, pool, strategy, settlementKey, ...customer };
 }
 
