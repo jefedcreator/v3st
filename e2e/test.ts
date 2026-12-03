@@ -3,7 +3,7 @@ import { test as base, expect } from "@playwright/test";
 /**
  * Every test context rejects and records attempted API, third-party and
  * socket access. Allowed: same-origin GET/HEAD for the page paths
- * (/, /legal/*, /waitlist), the Next static/image assets, /brands/*,
+ * (/, /legal/*, /support, /waitlist), the Next static/image assets, /brands/*,
  * /stocks/*, /art/*, /icon.svg and the social image — plus same-origin GET
  * fetches carrying the RSC header to those page paths (client-side
  * navigation). Everything else, including POST /api/v1/waitlist, is a
@@ -11,7 +11,7 @@ import { test as base, expect } from "@playwright/test";
  * page-level page.route, which runs before this context guard.
  */
 const ORIGIN = "http://127.0.0.1:3107";
-const PAGE_PATH = /^\/(?:legal\/[^/]+|waitlist)?$/;
+const PAGE_PATH = /^\/(?:legal\/[^/]+|support|waitlist)?$/;
 const ASSET_PATH =
   /^\/(?:_next\/(?:static\/.+|image)|brands\/.+|stocks\/.+|art\/.+|icon\.svg|opengraph-image\.png)$/;
 

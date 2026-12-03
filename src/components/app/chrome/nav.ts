@@ -1,4 +1,4 @@
-import { House, ChartLineUp, CurrencyNgn, Plant, ClockCounterClockwise, GearSix } from "@phosphor-icons/react/dist/ssr";
+import { House, ChartLineUp, CurrencyNgn, Plant, ClockCounterClockwise, GearSix, Lifebuoy } from "@phosphor-icons/react/dist/ssr";
 import type { Icon } from "@phosphor-icons/react";
 import type { AppSessionDto } from "@/types/app";
 
@@ -25,6 +25,12 @@ export const SETTINGS_ITEM: AppTab = {
   href: "/settings",
   label: "Settings",
   icon: GearSix,
+};
+
+export const SUPPORT_ITEM: AppTab = {
+  href: "/support",
+  label: "Support",
+  icon: Lifebuoy,
 };
 
 // A place is active on its own route and its children, never on a neighbour.

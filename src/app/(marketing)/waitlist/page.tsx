@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { WaitlistForm } from "@/components/landing/waitlist-form";
 import { waitlistStatusCopy } from "@/components/landing/waitlist-status";
@@ -30,6 +31,10 @@ export default async function WaitlistPage({
         </p>
       ) : null}
       <WaitlistForm source="waitlist_page" inputId="waitlist-email" />
+      <p>
+        Need help with the waitlist?{" "}
+        <Link className="support-link" href="/support">Contact support</Link>
+      </p>
     </section>
   );
 }

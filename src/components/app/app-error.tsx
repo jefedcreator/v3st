@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 
@@ -25,6 +26,9 @@ export function AppError({ line, reset }: { line?: string; reset?: () => void })
       >
         Try again
       </Button>
+      <Link className="text-gain underline underline-offset-4" href="/support">
+        Contact support
+      </Link>
     </div>
   );
 }

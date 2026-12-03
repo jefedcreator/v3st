@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { CaretRight } from "@phosphor-icons/react/dist/ssr";
@@ -26,6 +27,9 @@ import { DevicesDialog } from "./devices-dialog";
 import { NameDialog } from "./name-dialog";
 import { ResetPinDialog } from "./reset-pin-dialog";
 
+const rowClass =
+  "group focus-visible:outline-ring flex min-h-12 w-full items-center gap-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2";
+
 // One settings row: a 44px+ button that opens its modal.
 function Row({
   label,
@@ -43,7 +47,7 @@ function Row({
       <button
         type="button"
         onClick={onClick}
-        className="group focus-visible:outline-ring flex min-h-12 w-full items-center gap-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"
+        className={rowClass}
       >
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-heading group-hover:text-gain text-[15px] transition-colors">
@@ -180,6 +184,17 @@ export function SettingsPage({
             onClick={() => setDocumentSlug(doc.slug)}
           />
         ))}
+      </Group>
+
+      <Group title="Help">
+        <li>
+          <Link href="/support" className={rowClass}>
+            <span className="text-heading group-hover:text-gain flex-1 text-[15px] transition-colors">
+              Support
+            </span>
+            <CaretRight className="text-subtle size-4 shrink-0" aria-hidden="true" />
+          </Link>
+        </li>
       </Group>
 
       <div className="flex flex-col items-start gap-3">

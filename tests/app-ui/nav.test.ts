@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { APP_TABS, isActive, initialsFor, SETTINGS_ITEM, SIDEBAR_EXTRA } from "@/components/app/chrome/nav";
+import { APP_TABS, isActive, initialsFor, SETTINGS_ITEM, SIDEBAR_EXTRA, SUPPORT_ITEM } from "@/components/app/chrome/nav";
 import { notificationTime } from "@/components/app/chrome/notification-time";
 import type { AppSessionDto } from "@/types/app";
 
@@ -30,6 +30,7 @@ it("marks the current place without catching neighbours", () => {
   expect(APP_TABS.map((t) => t.label)).toEqual(["Home", "Stocks", "Cash", "Earn"]);
   expect(SIDEBAR_EXTRA.map((t) => t.href)).toEqual(["/activity"]);
   expect(SETTINGS_ITEM.href).toBe("/settings");
+  expect(SUPPORT_ITEM.href).toBe("/support");
 });
 
 it("builds initials from the session", () => {
