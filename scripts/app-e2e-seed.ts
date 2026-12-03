@@ -5,17 +5,14 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { encodeFunctionData } from "viem";
-
 // Uses only the Vitest-free helpers (testnet, factories); never
 // tests/helpers/{db,app,journey,time}.ts.
 import { db } from "../src/server/db";
-import { hydrexPoolAbi, settlementTokenAbi, stockTokenAbi } from "../src/backend/services/onchain/abis";
 import { settlementAssetKey } from "../src/backend/services/onchain/testnet";
 import { toDbRaw } from "../src/utils/asset-units";
 import { now } from "../src/backend/clock";
 import { seedTreasury } from "../tests/helpers/factories";
-import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../tests/helpers/testnet";
+import { ensureTestnetNetwork, makeTestnetStock, seedHydrexStockPool, testnet } from "../tests/helpers/testnet";
 
 const SEED_SETTLEMENT = 1_000_000_000_000n;
 const SEED_STOCK = 500_000n * 10n ** 18n;
@@ -39,33 +36,7 @@ async function main() {
     },
   });
 
-  // The Earn product: a Hydrex pool for TSTA, seeded with liquidity.
-  const pool = await handle.deployHydrexPool(token);
-  await db.stock.update({
-    where: { id: stock.id },
-    data: { provenance: Object.assign({}, stock.provenance as object, { hydrexPool: pool }) },
-  });
-  await handle.mintSettlement(handle.account.address, SEED_SETTLEMENT);
-  await handle.sendTx({
-    to: token,
-    data: encodeFunctionData({
-      abi: stockTokenAbi,
-      functionName: "transfer",
-      args: [handle.account.address, SEED_STOCK],
-    }),
-  });
-  await handle.sendTx({
-    to: handle.settlement,
-    data: encodeFunctionData({ abi: settlementTokenAbi, functionName: "approve", args: [pool, SEED_SETTLEMENT] }),
-  });
-  await handle.sendTx({
-    to: token,
-    data: encodeFunctionData({ abi: stockTokenAbi, functionName: "approve", args: [pool, SEED_STOCK] }),
-  });
-  await handle.sendTx({
-    to: pool,
-    data: encodeFunctionData({ abi: hydrexPoolAbi, functionName: "seed", args: [SEED_SETTLEMENT, SEED_STOCK] }),
-  });
+  const pool = await seedHydrexStockPool(stock, token, SEED_SETTLEMENT, SEED_STOCK);
   const strategy = await db.strategy.create({
     data: {
       providerId: "hydrex",

@@ -11,6 +11,8 @@ import {
   type TestnetManifest,
 } from "@/backend/services/onchain/testnet";
 import { o1RouterAbi, settlementTokenAbi, stockRegistryAbi, stockTokenAbi } from "@/backend/services/onchain/abis";
+import { seedHydrexPool } from "@/backend/services/onchain/hydrex-fixture";
+import type { Stock } from "@/server/prisma";
 
 export type TestnetHandle = {
   url: string;
@@ -398,4 +400,21 @@ export async function makeTestnetStock(input: {
     },
   });
   return { stock, token, registryKey };
+}
+
+export async function seedHydrexStockPool(
+  stock: Pick<Stock, "id" | "provenance">,
+  token: Address,
+  settlementAmount = 1_000_000_000_000n,
+  stockAmount = 500_000n * 10n ** 18n,
+): Promise<Address> {
+  const { db } = await import("@/server/db");
+  const chain = await testnet();
+  const pool = await chain.deployHydrexPool(token);
+  await seedHydrexPool(chain.manifest, pool, token, settlementAmount, stockAmount);
+  await db.stock.update({
+    where: { id: stock.id },
+    data: { provenance: Object.assign({}, stock.provenance, { hydrexPool: pool }) },
+  });
+  return pool;
 }

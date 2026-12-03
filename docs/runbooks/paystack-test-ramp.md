@@ -5,7 +5,7 @@ The Paystack cash ramp moves naira through Paystack test mode and settles six-de
 - **`NgnUsdFeedMirror`** is an AggregatorV3-compatible copy of Chainlink's NGN / USD feed. Chainlink publishes the feed on Base mainnet only (proxy `0xdfbb5Cbc88E382de007bfe6CE99C388176ED80aD`, 8 decimals, US dollars per naira). The V3ST relayer copies each source round under its original round ID and timestamps.
 - **`CashRampVault`** holds a reserve of the test dollar. It issues test dollars for verified naira payments at the round the quote locked, rounded down, and opens payout redemptions only at that round's exact price, rounded up. It also requires the managed escrow transfer the token recorded. It settles, cancels or reverses each redemption once.
 
-Existing orders keep their original provider. Stock and Earn flows use their existing routes.
+Accepted quotes keep their original provider.
 
 ## How a quote is priced
 
@@ -18,7 +18,8 @@ From 2026-11-19 to 2026-11-24, the feed's gaps reached 11 hours, weekends includ
 ## Order flow
 
 - **Deposit.** The quote locks the customer's verified Privy embedded wallet address before hosted checkout. After server-side verification of the test domain, reference, currency and amount, `vault.issue(paystack-deposit:<order>)` uses the locked FX round. The ledger credits cash when the receipt confirms delivery of the locked amount from the vault to that address. Previously quoted deposits retain the recipient recorded on the order.
-- **Spending.** An authorized buy or withdrawal uses the funds available in its execution account and transfers any shortfall from the linked wallet. The shortfall transfer uses the same signed payload on a retry. Reconciliation checks both addresses for settlement tokens at the same confirmed block.
+- **Stock buys.** An authorized cash buy draws from the linked wallet first, up to the amount reserved for the order. Any remainder comes from existing cash in the execution account. The beta relayer funds the execution account and pays for the Hydrex swap, which delivers stock tokens to that account. Retries reuse the signed funding and swap transactions. A failed buy returns the confirmed wallet funding before releasing the cash reservation.
+- **Withdrawals.** An authorized withdrawal uses cash in the execution account and transfers any shortfall from the linked wallet. Reconciliation checks both addresses for settlement tokens at the same confirmed block.
 - **Payout.**
   1. The quote leads to a managed escrow from the customer's account to the vault, then `openRedemption`.
   2. Then the Paystack recipient and transfer.

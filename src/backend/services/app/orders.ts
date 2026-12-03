@@ -232,6 +232,7 @@ class AppOrdersService {
                 stockId: stock.id,
                 side: "buy",
                 budgetNgn: amountKobo,
+                customerBuy: "cash",
               })
             : await investmentService.quote(userId, {
                 stockId: stock.id,

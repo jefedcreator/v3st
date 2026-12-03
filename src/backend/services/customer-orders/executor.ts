@@ -177,6 +177,7 @@ class CustomerOrderExecutor {
               stockId: stock.id,
               side: "buy",
               inputRaw: order.budgetMicroUsd ?? 0n,
+              customerBuy: order.funding ?? "cash",
             })
           : await investmentService.quote(order.userId, {
               stockId: stock.id,

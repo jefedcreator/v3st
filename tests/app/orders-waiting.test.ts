@@ -28,7 +28,7 @@ import { usdToNgn } from "@/utils/money";
 import { callAppRoute, ORIGIN, readyCustomer } from "../helpers/app";
 import { useTestDatabase } from "../helpers/db";
 import { seedTreasury } from "../helpers/factories";
-import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
+import { ensureTestnetNetwork, makeTestnetStock, seedHydrexStockPool, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
 import { drainChainJobs, drainJobs } from "../helpers/worker";
 
@@ -68,6 +68,7 @@ async function setupWorld(email: string) {
     referencePriceMicroUsd: 2_000_000n,
   });
   await handle.seedO1Pool(token, 1_000_000_000_000n, 500_000n * 10n ** 18n);
+  await seedHydrexStockPool(stock, token);
   await db.stock.update({ where: { id: stock.id }, data: { displayTicker: "TSTA" } });
   const block = await publicClientFor().getBlock({ blockTag: "latest" });
   setNow(new Date(Math.max(Date.now(), Number(block.timestamp) * 1000)).toISOString());
@@ -244,7 +245,9 @@ describe("customer waiting orders", () => {
 
     // Price the order's budget the way the executor will.
     const fresh = await db.stock.findUniqueOrThrow({ where: { id: stock.id } });
-    const q = await investmentService.quote(userId, { stockId: stock.id, side: "buy", inputRaw: orderRow.budgetMicroUsd! });
+    const q = await investmentService.quote(userId, {
+      stockId: stock.id, side: "buy", inputRaw: orderRow.budgetMicroUsd!, customerBuy: "cash",
+    });
     const expected = effectiveSharePriceMicroUsd(fresh, "buy", BigInt(q.input_raw), BigInt(q.expected_output_raw))!;
     const worst = worstFillSharePriceMicroUsd(fresh, "buy", BigInt(q.input_raw), BigInt(q.min_output_raw))!;
     expect(worst > expected).toBe(true);

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { encodeFunctionData, getAddress, parseEventLogs, type Hex } from "viem";
 
 import { GET as cashGET } from "@/app/api/v1/app/cash/route";
 import { GET as homeGET } from "@/app/api/v1/app/home/route";
@@ -22,6 +23,10 @@ import type {
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
 import { depositService } from "@/backend/services/deposits";
+import { executionService } from "@/backend/services/execution";
+import { withPrivyCash } from "@/backend/services/wallets/privy-cash";
+import { hydrexPoolAbi } from "@/backend/services/onchain/abis";
+import { publicClientFor } from "@/backend/services/onchain/testnet";
 import { register, reset, rampRegistry } from "@/backend/services/ramp";
 import * as paystackConfig from "@/backend/services/ramp/paystack/config";
 import { createPaystackDeposits } from "@/backend/services/ramp/paystack/deposit";
@@ -32,13 +37,13 @@ import { onchainChecks } from "@/backend/services/reconciliation/onchain";
 import { executionAccounts } from "@/backend/services/wallets/execution-accounts";
 import { db } from "@/server/db";
 import type { AppDepositMethod, AppHomeDto, AppOrderDto, AppOrderPreviewDto } from "@/types/app";
-import { getAddress } from "viem";
+import { fromDbRaw } from "@/utils/asset-units";
 
 import { callAppRoute, ORIGIN, readyCustomer, signInCustomer } from "../helpers/app";
 import { useTestDatabase } from "../helpers/db";
-import { seedTreasury } from "../helpers/factories";
+import { fundCash, seedTreasury } from "../helpers/factories";
 import { relayFreshRound } from "../helpers/ramp";
-import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
+import { ensureTestnetNetwork, makeTestnetStock, seedHydrexStockPool, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
 import { drainChainJobs, drainJobs } from "../helpers/worker";
 
@@ -169,7 +174,7 @@ describe("customer cash", () => {
     expect(await db.rampOrder.count({ where: { userId, kind: "deposit" } })).toBe(0);
   });
 
-  it("settles Paystack test dollars in the linked wallet and makes them spendable", async () => {
+  it("spends linked Paystack cash through sponsored Hydrex buys and restores a reverted buy", async () => {
     const amountKobo = 10_000_000n;
     const chain = await testnet();
     const round = await relayFreshRound();
@@ -235,32 +240,95 @@ describe("customer cash", () => {
 
       const { stock, token } = await makeTestnetStock({ symbol: "TSTA", referencePriceMicroUsd: 2_000_000n });
       await chain.seedO1Pool(token, 1_000_000_000_000n, 500_000n * 10n ** 18n);
+      const pool = await seedHydrexStockPool(stock, token);
       await db.stock.update({ where: { id: stock.id }, data: { displayTicker: "TSTA", referenceAsOf: now() } });
-      const buyPreview = await callAppRoute(orderPreviewPOST, {
-        method: "POST", url: `${ORIGIN}/api/v1/app/orders/preview`, cookie,
-        body: { stock_id: stock.id, side: "buy", amount_kobo: "2000000" },
-      });
-      expect(buyPreview.status).toBe(200);
-      const buy = await callAppRoute(ordersPOST, {
-        method: "POST", url: `${ORIGIN}/api/v1/app/orders`, cookie,
-        headers: { "idempotency-key": "cash-paystack-buy" },
-        body: { preview_id: dataOf<AppOrderPreviewDto>(buyPreview.json).preview_id, pin: "1357" },
-      });
-      expect(buy.status).toBe(201);
-      const buyId = dataOf<AppOrderDto>(buy.json).id;
-      for (let i = 0; i < 8; i += 1) {
-        await drainChainJobs(chain);
-        const saved = await db.customerOrder.findUniqueOrThrow({ where: { id: buyId } });
-        if (saved.status === "completed") break;
+      // The execution account already has enough to pay. The purchase should
+      // still draw from the linked wallet's Paystack balance.
+      const earlierCash = 15_000_000n;
+      await chain.mintSettlement(account.accountAddress, earlierCash);
+      await fundCash(userId, earlierCash, "testnet");
+      const client = publicClientFor();
+      expect(await client.getBalance({ address: embeddedWallet })).toBe(0n);
+
+      async function placeBuy(key: string) {
+        await db.stock.update({ where: { id: stock.id }, data: { referenceAsOf: now() } });
+        const preview = await callAppRoute(orderPreviewPOST, {
+          method: "POST", url: `${ORIGIN}/api/v1/app/orders/preview`, cookie,
+          body: { stock_id: stock.id, side: "buy", amount_kobo: "2000000" },
+        });
+        expect(preview.status).toBe(200);
+        const buy = await callAppRoute(ordersPOST, {
+          method: "POST", url: `${ORIGIN}/api/v1/app/orders`, cookie,
+          headers: { "idempotency-key": key },
+          body: { preview_id: dataOf<AppOrderPreviewDto>(preview.json).preview_id, pin: "1357" },
+        });
+        expect(buy.status).toBe(201);
+        const id = dataOf<AppOrderDto>(buy.json).id;
+        const saved = await db.customerOrder.findUniqueOrThrow({ where: { id } });
+        const investment = await db.investment.findUniqueOrThrow({ where: { id: saved.investmentId! } });
+        return { id, opId: investment.operationId!, amount: fromDbRaw(investment.amountIn) };
       }
-      expect(await chain.tokenBalance(token, account.accountAddress)).toBeGreaterThan(0n);
+
+      async function settleBuy(id: string, status: "completed" | "failed") {
+        const load = () => db.customerOrder.findUniqueOrThrow({ where: { id } });
+        for (let i = 0; i < 8; i += 1) {
+          await drainChainJobs(chain);
+          if ((await load()).status === status) return;
+        }
+        expect((await load()).status).toBe(status);
+      }
+
+      const buy = await placeBuy("cash-paystack-buy");
+      expect(buy.amount).toBeLessThan(earlierCash);
+      await executionService.prepare(buy.opId);
+      await db.simFault.create({ data: { scope: "execution.broadcast", key: buy.opId } });
+      await expect(executionService.submit(buy.opId)).rejects.toThrow("BROADCAST_INTERRUPTED");
+      const afterFunding = await chain.settlementBalance(embeddedWallet);
+      expect(afterFunding).toBe(order.usdAmount! - buy.amount);
+      // A later cash job can hold this lease while waiting for the signed buy.
+      const resumed = await withPrivyCash(userId, 31337, async (cashLease) => {
+        expect(cashLease).not.toBeNull();
+        await executionService.submit(buy.opId);
+        return true;
+      });
+      expect(resumed).toBe(true);
+      await settleBuy(buy.id, "completed");
+      expect(await chain.settlementBalance(embeddedWallet)).toBe(afterFunding);
+      expect(await chain.settlementBalance(account.accountAddress)).toBe(earlierCash);
+      expect(await client.getBalance({ address: embeddedWallet })).toBe(0n);
+      const op = await db.onchainOperation.findUniqueOrThrow({ where: { id: buy.opId } });
+      expect(op.providerId).toBe("hydrex");
+      const receipt = await client.getTransactionReceipt({ hash: op.txHash as Hex });
+      expect(receipt.from.toLowerCase()).toBe(chain.account.address.toLowerCase());
+      const received = await chain.tokenBalance(token, account.accountAddress);
+      expect(received).toBeGreaterThan(0n);
+      const swaps = parseEventLogs({ abi: hydrexPoolAbi, logs: receipt.logs, eventName: "SwapExecuted" });
+      expect(swaps).toHaveLength(1);
+      expect(swaps[0]?.address.toLowerCase()).toBe(pool.toLowerCase());
+      expect(swaps[0]?.args).toMatchObject({
+        amountIn: buy.amount, amountOut: received, recipient: getAddress(account.accountAddress), settlementIn: true,
+      });
+
+      const cashBeforeFailure = await cash();
+      const failed = await placeBuy("cash-paystack-reverted-buy");
+      await chain.sendTx({
+        to: pool,
+        data: encodeFunctionData({ abi: hydrexPoolAbi, functionName: "applyLoss", args: [500n] }),
+      });
+      await settleBuy(failed.id, "failed");
+      expect(await cash()).toBe(cashBeforeFailure);
+      expect(await chain.settlementBalance(embeddedWallet)).toBe(afterFunding);
+      expect(await chain.settlementBalance(account.accountAddress)).toBe(earlierCash);
+      expect(await chain.tokenBalance(token, account.accountAddress)).toBe(received);
+      expect(await db.localChainTransfer.count({ where: { key: `privy-cash-return:${failed.opId}` } })).toBe(1);
+
       const beforePayout = await chain.settlementBalance(embeddedWallet);
       expect(beforePayout).toBeLessThan(order.usdAmount!);
       expect(beforePayout + await chain.settlementBalance(account.accountAddress)).toBe(await cash());
 
       await db.bankAccount.updateMany({ where: { userId }, data: { bankCode: "057", accountNumber: "1000000001" } });
       const preview = await callAppRoute(withdrawalPreviewPOST, {
-        method: "POST", url: `${ORIGIN}/api/v1/app/withdrawals/preview`, cookie, body: { amount_kobo: "500000" },
+        method: "POST", url: `${ORIGIN}/api/v1/app/withdrawals/preview`, cookie, body: { amount_kobo: "3000000" },
       });
       expect(preview.status).toBe(200);
       const payout = await callAppRoute(withdrawalsPOST, {

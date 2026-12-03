@@ -46,6 +46,13 @@ beta PostgreSQL database, apply migrations with `yarn db:migrate`, then start
 `yarn testnet:start` in one process and run `yarn testnet:deploy` and
 `yarn seed:beta` in another. Run Next and `yarn worker` separately. Neither
 `NODE_ENV=production` nor a build changes `APP_STAGE=beta` or provider modes.
+The local deployment seeds Hydrex replica pools for both test listings. The
+catalog seed registers those pools and refreshes the local reference prices.
+
+Customer buys use the Hydrex replica on Anvil and the verified Hydrex router
+on Base Sepolia. A cash buy approved with the customer's PIN can draw its
+reserved test dollars from the linked wallet. The beta relayer pays the
+network fees and stock tokens settle into the customer's execution account.
 
 Keep `.testnet/` private. Its manifest records deployment checkpoint, genesis,
 contract addresses/code hashes and ABI hashes; the restricted keystore must be

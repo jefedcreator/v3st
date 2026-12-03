@@ -104,6 +104,11 @@ Charts for public companies use real exchange history from Twelve Data (`TWELVE_
 
 Home reports the linked Privy account's test-dollar balance in `balance_usd_micro`. A missing link or failed balance read returns `null`.
 
+Customer buy orders execute through the beta Hydrex route. On a cash buy, the
+linked wallet funds the authorized amount first, with any remainder drawn from
+existing cash in the execution account. The app pays network fees and books
+shares after confirming the swap.
+
 ### Earn and earnings
 
 | Route | Body | Data |

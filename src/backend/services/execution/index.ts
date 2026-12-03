@@ -22,7 +22,8 @@ import type {
 } from "@/backend/services/onchain/types";
 import { chainObject, chainTarget, publicClientOn, relayerOn, rpcOn, walletClientOn } from "@/backend/services/onchain/chains";
 import { manifestFor, settlementAssetKeyOn, verifyManifest } from "@/backend/services/onchain/manifests";
-import { withPrivyCash, type PrepareCash } from "@/backend/services/wallets/privy-cash";
+import { chainNowMs } from "@/backend/services/onchain/testnet";
+import { restorePrivyCashSpend, WalletFundingFailed, withPrivyCash, type PrepareCash } from "@/backend/services/wallets/privy-cash";
 import { testnetWalletService } from "@/backend/services/wallets/testnet";
 import { canonicalJson, sha256Hex } from "@/utils";
 import { fromDbRaw, toDbRaw } from "@/utils/asset-units";
@@ -33,7 +34,7 @@ import {
 } from "@/utils/exceptions";
 
 import { accountOperationNonce, allocateSignerNonce } from "./nonce";
-import { assertExecutionPlan, assertQuoteBinding, callHashOf, ExecutionPlanRejected, operationKeyBytes32 } from "./policy";
+import { assertExecutionPlan, assertQuoteBinding, callHashOf, ExecutionPlanExpired, ExecutionPlanRejected, operationKeyBytes32 } from "./policy";
 import {
   assertPartialFill,
   buildObservation,
@@ -138,6 +139,20 @@ function operationChainId(quote: ExecutionQuote | StrategyQuote): number {
   return context.chainId;
 }
 
+function fundsFromLinkedWallet(op: OnchainOperation): boolean {
+  return op.kind === "spot" && op.providerId === "hydrex" &&
+    (op.expected as { fundFromLinkedWallet?: boolean } | null)?.fundFromLinkedWallet === true;
+}
+
+function unsentFailure(error: unknown): string | null {
+  if (error instanceof ExecutionPlanExpired) return "QUOTE_EXPIRED";
+  if (error instanceof WalletFundingFailed) return "WALLET_FUNDING_FAILED";
+  if (error instanceof ConflictException && (
+    error.code === "AUTHORIZATION_REVOKED" || error.code === "AUTHORIZATION_EXPIRED"
+  )) return error.code;
+  return null;
+}
+
 function planAssets(plan: ExecutionPlan | StrategyPlan): string[] {
   if ("expectedInput" in plan) {
     return [plan.expectedInput.asset, plan.minimumOutput.asset];
@@ -194,6 +209,11 @@ class ExecutionService {
     const op = await db.onchainOperation.findUniqueOrThrow({ where: { id: operationId } });
     if (["prepared", "signed", "broadcast", "confirmed", "finalized"].includes(op.status)) return;
     const quote = this.quoteOf(op);
+    if (fundsFromLinkedWallet(op) &&
+      (quote.expiresAt <= now() || quote.expiresAt.getTime() <= await chainNowMs(operationChainId(quote)))) {
+      await this.failUnsent(op.id, "QUOTE_EXPIRED");
+      return;
+    }
     const context = ((quote as ExecutionQuote).context ?? (quote as StrategyQuote).request?.context);
     let plan: ExecutionPlan | StrategyPlan;
     if (op.kind === "spot") {
@@ -354,22 +374,57 @@ class ExecutionService {
 
     await this.assertDeployment(op);
 
-    if (op.authorizationId && (op.status === "prepared" || op.status === "signed")) {
-      const plan = this.planOf(op);
-      const chainId = plan.context.chainId;
-      const asset = settlementAssetKeyOn(chainId);
-      const inputs = "expectedInput" in plan ? [plan.expectedInput] : plan.maximumInputs;
-      const amount = inputs.find((input) => input.asset === asset)?.raw ?? 0n;
-      if (amount > 0n) {
-        return withPrivyCash(op.userId, chainId, async (prepare) => {
-          if (!prepare) return this.signAndBroadcast(op);
-          const current = await db.onchainOperation.findUniqueOrThrow({ where: { id: op.id } });
-          if (current.status !== "prepared" && current.status !== "signed") return;
-          await this.signAndBroadcast(current, { prepare, amount });
-        });
-      }
+    // Funding finished before signing. A later transfer can hold the wallet
+    // lease while its relayer nonce waits for this signed pair.
+    if (op.status === "signed" && fundsFromLinkedWallet(op)) {
+      await this.broadcast(op.id);
+      return;
     }
-    await this.signAndBroadcast(op);
+
+    try {
+      if (op.authorizationId && (op.status === "prepared" || op.status === "signed")) {
+        const plan = this.planOf(op);
+        const chainId = plan.context.chainId;
+        const asset = settlementAssetKeyOn(chainId);
+        const inputs = "expectedInput" in plan ? [plan.expectedInput] : plan.maximumInputs;
+        const amount = inputs.find((input) => input.asset === asset)?.raw ?? 0n;
+        if (amount > 0n) {
+          await withPrivyCash(op.userId, chainId, async (cash) => {
+            if (!cash) return this.signAndBroadcast(op);
+            const current = await db.onchainOperation.findUniqueOrThrow({ where: { id: op.id } });
+            if (current.status !== "prepared" && current.status !== "signed") return;
+            await this.signAndBroadcast(current, { prepare: cash.prepare, amount });
+          });
+          return;
+        }
+      }
+      await this.signAndBroadcast(op);
+    } catch (error) {
+      const reason = fundsFromLinkedWallet(op) ? unsentFailure(error) : null;
+      if (!reason || !await this.failUnsent(op.id, reason)) throw error;
+    }
+  }
+
+  private async failUnsent(operationId: string, reason: string): Promise<boolean> {
+    const result = await db.onchainOperation.updateMany({
+      where: { id: operationId, status: { in: ["pending", "prepared"] } },
+      data: { status: "reverted", errorReason: reason },
+    });
+    return result.count === 1;
+  }
+
+  async restoreFailedBuyCash(op: OnchainOperation): Promise<void> {
+    if (op.status !== "reverted" || !fundsFromLinkedWallet(op)) return;
+    const quote = this.quoteOf(op);
+    if (!("input" in quote)) throw new ConflictException("Wallet funding requires a buy quote", "OPERATION_UNRESOLVED");
+    if (op.txHash && await observationState(op.txHash as Hex, op.requiredConfirmations, quote.context.chainId) !== "reverted") {
+      throw new RetryableError("OPERATION_UNRESOLVED");
+    }
+    await restorePrivyCashSpend(op.userId, quote.context.chainId, {
+      key: op.id,
+      account: await accountAddressFor(db, op),
+      amount: quote.input.raw,
+    });
   }
 
   private async signAndBroadcast(op: OnchainOperation, cash?: { prepare: PrepareCash; amount: bigint }): Promise<void> {
@@ -386,8 +441,12 @@ class ExecutionService {
         throw new ServiceUnavailableException("Network unhealthy", "NETWORK_UNHEALTHY");
       }
       if (cash && op.authorizationId) {
+        const preferWallet = fundsFromLinkedWallet(op);
         await authorizationService.assertActive(db, op.userId, op.authorizationId);
-        await cash.prepare({ key: op.id, account: await accountAddressFor(db, op), amount: cash.amount });
+        await cash.prepare({ key: op.id, account: await accountAddressFor(db, op), amount: cash.amount }, preferWallet);
+        if (preferWallet && plan.deadline.getTime() <= await chainNowMs(chainId)) {
+          throw new ExecutionPlanExpired("Plan deadline passed during wallet funding");
+        }
       }
       await withTx(async (tx) => {
         await lockRows(tx, "onchain_operations", [op.id]);
@@ -449,8 +508,23 @@ class ExecutionService {
     // stop new economic execution, but cannot erase a possible earlier effect.
     if (!(await txExists(payload.executeHash as Hex, chainId))) {
       const plan = this.planOf(op);
-      await assertExecutionPlan(plan);
-      if (op.authorizationId) await authorizationService.assertActive(db, op.userId, op.authorizationId);
+      let pastConfirmedDeadline = false;
+      try {
+        await assertExecutionPlan(plan);
+      } catch (error) {
+        if (!fundsFromLinkedWallet(op) || !(error instanceof ExecutionPlanExpired)) throw error;
+        // Resume already signed bytes only after a confirmed block is past the
+        // deadline. The account then rejects the swap and releases the nonce.
+        const head = await client.getBlockNumber();
+        const depth = BigInt(op.requiredConfirmations);
+        if (head < depth) throw error;
+        const cutoff = await client.getBlock({ blockNumber: head - depth });
+        if (cutoff.timestamp * 1_000n <= BigInt(plan.deadline.getTime())) throw error;
+        pastConfirmedDeadline = true;
+      }
+      if (!pastConfirmedDeadline && op.authorizationId) {
+        await authorizationService.assertActive(db, op.userId, op.authorizationId);
+      }
     }
     const fault = await db.simFault.findUnique({
       where: { scope_key: { scope: "execution.broadcast", key: operationId } },
@@ -478,8 +552,8 @@ class ExecutionService {
         await client.waitForTransactionReceipt({ hash: sentHash, confirmations: chainTarget(chainId).confirmations });
       }
     }
-    await db.onchainOperation.update({
-      where: { id: operationId },
+    await db.onchainOperation.updateMany({
+      where: { id: operationId, status: "signed" },
       data: { status: "broadcast" },
     });
   }
@@ -681,6 +755,7 @@ class ExecutionService {
       await this.submit(operationId);
     }
     const after = await db.onchainOperation.findUniqueOrThrow({ where: { id: operationId } });
+    if (after.status === "reverted" && after.txHash === null) return;
     if (["broadcast", "confirmed", "unknown", "reverted"].includes(after.status)) {
       const observation = await this.observe(operationId);
       if (observation.state === "pending") {

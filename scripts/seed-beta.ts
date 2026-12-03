@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 
 import { assertBetaRuntime } from "../src/backend/integrations/beta-policy";
 import { PUBLIC_TICKERS } from "../src/backend/content/stock-profiles";
-import { BASE_SEPOLIA_CHAIN_ID } from "../src/backend/integrations/onchain-policy";
+import { BASE_SEPOLIA_CHAIN_ID, TESTNET_CHAIN_ID } from "../src/backend/integrations/onchain-policy";
+import { localHydrexStocks } from "../src/backend/services/onchain/hydrex-fixture";
 import { manifestFor, manifestPathFor, verifyManifest, type NetworkManifest } from "../src/backend/services/onchain/manifests";
 import { hydrexStrategyDeployment } from "../src/backend/services/onchain/providers/hydrex/pool";
 import type { TestnetManifest } from "../src/backend/services/onchain/testnet";
@@ -62,19 +62,20 @@ async function seedLocalBeta(sepoliaManifestFile: string): Promise<void> {
       simWeeklyEarningMicroPerShare: 250_000n,
     },
   ]);
-  const manifestFile = path.join(process.cwd(), ".testnet", "manifest.json");
+  const manifestFile = manifestPathFor(TESTNET_CHAIN_ID);
   if (existsSync(manifestFile)) {
     const manifest = JSON.parse(readFileSync(manifestFile, "utf8")) as TestnetManifest;
     const network = await db.onchainNetwork.findUnique({
       where: { deploymentId: manifest.deploymentId },
     });
     if (network) {
-      for (const [contractName, symbol, name, reference] of [
-        ["StockTokenTSTA", "TSTA", "Test Stock A (testnet)", "base:8453:0x1111111111111111111111111111111111111111"],
-        ["StockTokenTSTB", "TSTB", "Test Stock B (testnet)", "base:8453:0x2222222222222222222222222222222222222222"],
-      ] as const) {
-        const entry = manifest.contracts[contractName];
+      for (const { symbol, name, referencePriceMicroUsd } of localHydrexStocks) {
+        const entry = manifest.contracts[`StockToken${symbol}`];
         if (!entry) continue;
+        const pool = manifest.contracts[`HydrexPool${symbol}`];
+        const reference = symbol === "TSTA"
+          ? "base:8453:0x1111111111111111111111111111111111111111"
+          : "base:8453:0x2222222222222222222222222222222222222222";
         const assetKeyValue = `testnet-${manifest.deploymentId}:${manifest.chainId}:${entry.address.toLowerCase()}`;
         await stockService.upsertCatalog([
           {
@@ -82,19 +83,23 @@ async function seedLocalBeta(sepoliaManifestFile: string): Promise<void> {
             // The customer catalog lists only rows whose displayTicker has a profile.
             displayTicker: symbol,
             assetKey: assetKeyValue,
-            name,
+            name: `${name} (testnet)`,
             chain: "testnet",
             network: { connect: { id: network.id } },
             tokenAddress: entry.address,
             decimals: 18,
             enabled: true,
-            simPriceMicroUsdc: 2_000_000n,
+            simPriceMicroUsdc: referencePriceMicroUsd,
             simWeeklyEarningMicroPerShare: 0n,
+            referencePriceMicroUsd: pool ? referencePriceMicroUsd : undefined,
+            referenceBasis: pool ? "share_price" : undefined,
+            referenceAsOf: pool ? new Date() : undefined,
             provenance: {
               integration_kind: "local_testnet_replica",
               network_id: manifest.networkId,
               deployment_id: manifest.deploymentId,
               reference_asset_key: reference,
+              hydrexPool: pool?.address ?? null,
             },
           },
         ]);

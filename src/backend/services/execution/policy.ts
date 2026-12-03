@@ -19,6 +19,8 @@ export class ExecutionPlanRejected extends Error {
   }
 }
 
+export class ExecutionPlanExpired extends ExecutionPlanRejected {}
+
 const MAX_UINT256 = 2n ** 256n - 1n;
 
 export function planFingerprint(plan: ExecutionPlan | StrategyPlan): string {
@@ -194,7 +196,7 @@ export async function assertExecutionPlan(plan: ExecutionPlan | StrategyPlan): P
   // The plan deadline is enforced onchain against block.timestamp, so the
   // passed-check uses the chain clock, not the (fakeable) app wall clock.
   if (plan.deadline.getTime() <= (await chainNowMs(plan.context.chainId))) {
-    throw new ExecutionPlanRejected("Plan deadline has passed");
+    throw new ExecutionPlanExpired("Plan deadline has passed");
   }
   if (plan.calls.length === 0 || plan.calls.length > 8) {
     throw new ExecutionPlanRejected("Plan must contain between 1 and 8 calls");

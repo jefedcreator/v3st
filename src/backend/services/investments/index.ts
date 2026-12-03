@@ -36,6 +36,7 @@ export type InvestmentQuoteInput = {
   budgetNgn?: bigint;
   slippageBps?: number;
   allowPartialFill?: boolean;
+  customerBuy?: "cash" | "bank_transfer";
 };
 
 export type InvestmentQuoteDto = {
@@ -185,9 +186,10 @@ class InvestmentService {
     const settlement = settlementAssetKeyOn(chainId);
     const slippageBps = input.slippageBps ?? policy.trading.maxSlippageBps;
 
-    // Chain 31337 keeps the local candidate loop; on Base Sepolia the only route is
-    // the verified Hydrex provider.
-    const providerIds: StockProviderId[] = chainId === 31337 ? SPOT_PROVIDERS : ["hydrex"];
+    // Customer buys use Hydrex on both beta networks. Other local spot orders
+    // retain the existing venue selection.
+    const customerBuy = input.side === "buy" ? input.customerBuy : undefined;
+    const providerIds: StockProviderId[] = chainId === 31337 && !customerBuy ? SPOT_PROVIDERS : ["hydrex"];
     const candidates = await Promise.all(
       providerIds.map(async (providerId) => {
         try {
@@ -279,6 +281,7 @@ class InvestmentService {
         context: {
           betaContext: best.context,
           fxRate,
+          fundFromLinkedWallet: customerBuy === "cash",
           executionQuote: {
             id: best.quote.id,
             userId,
@@ -376,6 +379,7 @@ class InvestmentService {
       });
       const context = quote.context as {
         betaContext: BetaContext;
+        fundFromLinkedWallet?: boolean;
         executionQuote: {
           id: string;
           walletId: string;
@@ -499,7 +503,11 @@ class InvestmentService {
           quoteId: quote.id,
           authorizationId,
           fingerprint: "pending",
-          expected: pack({ quote: executionQuote, recipient: profile.address }) as Prisma.InputJsonValue,
+          expected: pack({
+            quote: executionQuote,
+            recipient: profile.address,
+            fundFromLinkedWallet: context.fundFromLinkedWallet === true,
+          }) as Prisma.InputJsonValue,
         },
       });
       const updated = await tx.investment.update({
@@ -631,6 +639,7 @@ class InvestmentService {
       return;
     }
     if (op.status === "reverted" && !["failed", "cancelled"].includes(before)) {
+      await executionService.restoreFailedBuyCash(op);
       const stock = await db.stock.findUniqueOrThrow({ where: { id: inv.stockId } });
       await withTx(async (tx) => {
         const current = await tx.investment.findUniqueOrThrow({ where: { id: inv.id } });

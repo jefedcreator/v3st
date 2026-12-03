@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { encodeFunctionData } from "viem";
 
 import { POST as previewPOST } from "@/app/api/v1/app/orders/preview/route";
 import { POST as ordersPOST } from "@/app/api/v1/app/orders/route";
@@ -10,9 +11,12 @@ import { POST as onchainScenariosPOST } from "@/app/api/v1/beta/onchain-scenario
 import type { AppOrderDto, AppOrderPreviewDto } from "@/types/app";
 import { customerOrderService } from "@/backend/services/customer-orders";
 import { now } from "@/backend/clock";
+import { executionService, unpack } from "@/backend/services/execution";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
+import { hydrexPoolAbi } from "@/backend/services/onchain/abis";
 import { publicClientFor } from "@/backend/services/onchain/testnet";
+import type { ExecutionPlan } from "@/backend/services/onchain/types";
 import { ratesService } from "@/backend/services/rates";
 import { db, lockRows, withTx } from "@/server/db";
 import { sharesMicroOf } from "@/backend/services/app/format";
@@ -22,7 +26,7 @@ import { callAppRoute, ORIGIN, readyCustomer } from "../helpers/app";
 import { useTestDatabase } from "../helpers/db";
 import { callRoute } from "../helpers/http";
 import { seedTreasury } from "../helpers/factories";
-import { ensureTestnetNetwork, makeTestnetStock, testnet } from "../helpers/testnet";
+import { ensureTestnetNetwork, makeTestnetStock, seedHydrexStockPool, testnet } from "../helpers/testnet";
 import { setNow } from "../helpers/time";
 import { drainChainJobs } from "../helpers/worker";
 
@@ -48,13 +52,14 @@ async function setupWorld(email: string) {
     referencePriceMicroUsd: 2_000_000n,
   });
   await handle.seedO1Pool(token, 1_000_000_000_000n, 500_000n * 10n ** 18n);
+  const pool = await seedHydrexStockPool(stock, token);
   await db.stock.update({ where: { id: stock.id }, data: { displayTicker: "TSTA" } });
   const block = await publicClientFor().getBlock({ blockTag: "latest" });
   setNow(new Date(Math.max(Date.now(), Number(block.timestamp) * 1000)).toISOString());
   ratesService.clearCache();
   await touchReference(stock.id);
   const customer = await readyCustomer(email);
-  return { handle, stock, ...customer };
+  return { handle, stock, pool, ...customer };
 }
 
 async function addMoneyAndComplete(cookie: string, amountKobo: string, key: string) {
@@ -196,6 +201,17 @@ describe("customer orders: preview and immediate buy or sell", () => {
     expect(BigInt(cashAfter!)).toBeGreaterThan(BigInt(cashBefore!));
   });
 
+  it("refuses a buy when only the other local venue can quote it", async () => {
+    const { cookie, stock } = await setupWorld("missing-hydrex@v3st.test");
+    await addMoneyAndComplete(cookie, "10000000", "ord-dep-missing-hydrex");
+    await db.stock.update({ where: { id: stock.id }, data: { provenance: {} } });
+
+    const preview = await previewOrder(cookie, stock.id, { side: "buy", amount_kobo: "2000000" });
+    expect(preview.status).toBe(409);
+    expect(preview.json).toMatchObject({ code: "UNAVAILABLE" });
+    expect(await db.investmentQuote.count()).toBe(0);
+  });
+
   it("expires an unused preview", async () => {
     const { cookie, stock } = await setupWorld("expire@v3st.test");
     await addMoneyAndComplete(cookie, "10000000", "ord-dep-exp-1");
@@ -311,32 +327,18 @@ describe("customer orders: preview and immediate buy or sell", () => {
   });
 
   it("explains a failed buy without internal words", async () => {
-    const { cookie, userId, handle, stock } = await setupWorld("fail@v3st.test");
+    const { cookie, handle, stock, pool } = await setupWorld("fail@v3st.test");
     await addMoneyAndComplete(cookie, "10000000", "ord-dep-fail-1");
     const preview = await previewOrder(cookie, stock.id, { side: "buy", amount_kobo: "2000000" });
     const p = dataOf<AppOrderPreviewDto>(preview.json);
     const placed = await placeWith(cookie, p.preview_id, "ord-key-fail-1", "1357");
     expect(placed.status).toBe(201);
-    const investment = await db.investment.findUniqueOrThrow({
-      where: { key: `app-order:${userId}:ord-key-fail-1:investment` },
+    await handle.sendTx({
+      to: pool,
+      data: encodeFunctionData({ abi: hydrexPoolAbi, functionName: "applyLoss", args: [500n] }),
     });
-    expect(investment.operationId).not.toBeNull();
-    const scen = await callRoute(onchainScenariosPOST, {
-      method: "POST",
-      url: `${ORIGIN}/api/v1/beta/onchain-scenarios`,
-      cookie,
-      headers: { "idempotency-key": "scen-fail-1" },
-      body: { operation_id: investment.operationId, scenario: "partial_fill" },
-    });
-    expect(scen.status).toBe(200);
-    try {
-      for (let i = 0; i < 12; i += 1) {
-        await drainChainJobs(handle);
-      }
-    } finally {
-      await handle.setO1PartialFillBps(10_000n);
-    }
     const order = dataOf<AppOrderDto>(placed.json);
+    await driveToFinal(handle, order.id, cookie);
     const res = await callAppRoute(orderGET, {
       method: "GET",
       url: `${ORIGIN}/api/v1/app/orders/${order.id}`,
@@ -392,6 +394,36 @@ describe("customer orders: preview and immediate buy or sell", () => {
     const d = dataOf<AppOrderDto>(res.json);
     expect(d.status).toBe("processing");
     expect(d.detail).toBe("This is taking longer than usual. Your money is safe.");
+  });
+
+  it("settles an expired signed buy without filling it", async () => {
+    const { cookie, userId, handle, stock } = await setupWorld("expired-signed@v3st.test");
+    await addMoneyAndComplete(cookie, "10000000", "ord-dep-expired-signed");
+    const cash = () => ledgerService.balance(acct.userCash(userId, "testnet"));
+    const before = await cash();
+    const preview = await previewOrder(cookie, stock.id, { side: "buy", amount_kobo: "2000000" });
+    const placed = await placeWith(cookie, dataOf<AppOrderPreviewDto>(preview.json).preview_id, "ord-expired-signed", "1357");
+    expect(placed.status).toBe(201);
+    const id = dataOf<AppOrderDto>(placed.json).id;
+    const investment = await db.investment.findUniqueOrThrow({
+      where: { key: `app-order:${userId}:ord-expired-signed:investment` },
+    });
+    const operationId = investment.operationId!;
+    await executionService.prepare(operationId);
+    await db.simFault.create({ data: { scope: "execution.broadcast", key: operationId } });
+    await expect(executionService.submit(operationId)).rejects.toThrow("BROADCAST_INTERRUPTED");
+
+    const signed = await db.onchainOperation.findUniqueOrThrow({ where: { id: operationId } });
+    const { plan } = unpack(signed.expected) as { plan: ExecutionPlan };
+    const deadline = Math.floor(plan.deadline.getTime() / 1000);
+    const head = await publicClientFor().getBlock({ blockTag: "latest" });
+    await handle.advanceTime(Math.max(1, deadline - Number(head.timestamp) + 1));
+    await handle.mine(3);
+    await driveToFinal(handle, id, cookie);
+    expect(await db.customerOrder.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "failed" });
+    expect(await db.onchainOperation.findUniqueOrThrow({ where: { id: operationId } })).toMatchObject({ status: "reverted" });
+    expect(await ledgerService.balance(acct.userStock(userId, stock.id))).toBe(0n);
+    expect(await cash()).toBe(before);
   });
 
   it("turns a stale price into a waiting preview", async () => {

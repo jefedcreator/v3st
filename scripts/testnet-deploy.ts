@@ -1,9 +1,13 @@
 import { execFileSync } from "node:child_process";
 
+import { localHydrexStocks, seedHydrexPool } from "../src/backend/services/onchain/hydrex-fixture";
 import { rampFixtureSpecs, seedRampFixture } from "../src/backend/services/onchain/ramp-fixture";
 import { chainlinkSource } from "../src/backend/services/ramp/paystack/chainlink-source";
 import { persistNetwork } from "../src/backend/services/onchain/networks";
-import { testnetService, testnetRpcUrl, waitForRpc } from "../src/backend/services/onchain/testnet";
+import { testnetService, testnetRpcUrl, waitForRpc, type DeployContractSpec } from "../src/backend/services/onchain/testnet";
+
+const STOCK_SUPPLY = 1_000_000n * 10n ** 18n;
+const POOL_SHARES = 500_000n;
 
 async function main(): Promise<void> {
   const url = testnetRpcUrl();
@@ -16,8 +20,14 @@ async function main(): Promise<void> {
     { name: "HydropumpLockerReplica", artifact: "HydropumpLockerReplica", args: [] },
     { name: "StockDistributionReplica", artifact: "StockDistributionReplica", args: [] },
     { name: "HookFeeReplica", artifact: "HookFeeReplica", args: [] },
-    { name: "StockTokenTSTA", artifact: "TestStockToken", args: ["Test Stock A", "TSTA", 1000000000000000000000000n] },
-    { name: "StockTokenTSTB", artifact: "TestStockToken", args: ["Test Stock B", "TSTB", 1000000000000000000000000n] },
+    ...localHydrexStocks.map(({ name, symbol }): DeployContractSpec => ({
+      name: `StockToken${symbol}`, artifact: "TestStockToken", args: [name, symbol, STOCK_SUPPLY],
+    })),
+    ...localHydrexStocks.map(({ symbol }): DeployContractSpec => ({
+      name: `HydrexPool${symbol}`,
+      artifact: "HydrexPoolReplica",
+      args: (deployed) => [deployed.TestSettlementToken!.address, deployed[`StockToken${symbol}`]!.address],
+    })),
     ...rampFixtureSpecs(),
   ]);
   // --live-fx relays Chainlink's current NGN / USD round (read-only Base mainnet
@@ -26,19 +36,15 @@ async function main(): Promise<void> {
   const round = await seedRampFixture(manifest, live);
   console.log(`  mirrored ${live ? "live Chainlink" : "synthetic"} NGN / USD round ${round.roundId} (answer ${round.answer})`);
   await persistNetwork(manifest);
-  const { publicClientFor, walletClientFor, relayerAccount, settlementAssetKey, stockAssetKey } = await import(
+  const { publicClientFor, walletClientFor, relayerAccount, stockAssetKey } = await import(
     "../src/backend/services/onchain/testnet"
   );
   const { stockRegistryAbi } = await import("../src/backend/services/onchain/abis");
   const publicClient = publicClientFor(url);
   const wallet = walletClientFor(relayerAccount(), url);
   const registry = manifest.contracts.TestStockRegistry!.address;
-  const stocks: [string, string, string][] = [
-    ["StockTokenTSTA", "TSTA", "Test Stock A"],
-    ["StockTokenTSTB", "TSTB", "Test Stock B"],
-  ];
-  for (const [contractName, symbol, name] of stocks) {
-    const token = manifest.contracts[contractName]!.address;
+  for (const { symbol, name, referencePriceMicroUsd } of localHydrexStocks) {
+    const token = manifest.contracts[`StockToken${symbol}`]!.address;
     const key = await wallet.writeContract({
       address: registry,
       abi: stockRegistryAbi,
@@ -55,10 +61,15 @@ async function main(): Promise<void> {
       ],
     });
     await publicClient.waitForTransactionReceipt({ hash: key });
+    await seedHydrexPool(
+      manifest,
+      manifest.contracts[`HydrexPool${symbol}`]!.address,
+      token,
+      POOL_SHARES * referencePriceMicroUsd,
+      POOL_SHARES * 10n ** 18n,
+    );
     console.log(`  registered ${symbol} at ${token}`);
   }
-  void settlementAssetKey;
-  void publicClient;
   console.log(`deployed ${Object.keys(manifest.contracts).length} test contracts`);
   console.log(`networkId=${manifest.networkId} deploymentId=${manifest.deploymentId}`);
   for (const [name, entry] of Object.entries(manifest.contracts)) {
