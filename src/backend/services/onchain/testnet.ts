@@ -59,7 +59,12 @@ export function rpcRequest<T = unknown>(url: string, chainId: number, method: st
       endpoint.url,
       { method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } },
       (res) => {
+        const status = res.statusCode ?? 0;
+        const httpError = status < 200 || status >= 300
+          ? new TestnetError(`RPC ${method} returned HTTP ${status}`)
+          : null;
         const chunks: Buffer[] = [];
+        res.on("error", reject);
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
           try {
@@ -67,16 +72,22 @@ export function rpcRequest<T = unknown>(url: string, chainId: number, method: st
               result?: T;
               error?: { message: string };
             };
-            if (parsed.error) {
+            if (parsed?.error) {
               reject(
                 new TestnetError(
                   `RPC ${method} failed: ${parsed.error.message}`,
                   (parsed.error as { data?: unknown }).data,
                 ),
               );
-            } else resolve(parsed.result as T);
-          } catch (error) {
-            reject(error instanceof Error ? error : new TestnetError("Invalid RPC response"));
+            } else if (httpError) {
+              reject(httpError);
+            } else if (parsed && Object.hasOwn(parsed, "result")) {
+              resolve(parsed.result as T);
+            } else {
+              reject(new TestnetError(`RPC ${method} returned no result`));
+            }
+          } catch {
+            reject(httpError ?? new TestnetError(`RPC ${method} returned invalid JSON`));
           }
         });
       },

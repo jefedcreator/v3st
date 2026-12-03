@@ -8,7 +8,7 @@ import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
 import { cashRampVaultAbi, hydrexPoolAbi, settlementTokenAbi } from "@/backend/services/onchain/abis";
 import { publicClientOn } from "@/backend/services/onchain/chains";
-import { ledgerChainFor, manifestFor, verifyManifest } from "@/backend/services/onchain/manifests";
+import { ledgerChainFor, verifyManifest } from "@/backend/services/onchain/manifests";
 import { requiredConfirmations } from "@/backend/services/execution/receipts";
 import { fromDbRaw } from "@/utils/asset-units";
 import type { CheckResult } from ".";
@@ -144,13 +144,17 @@ export async function onchainChecks(): Promise<CheckResult[]> {
     };
     try {
       const chainId = network.chainId;
-      const manifest = manifestFor(chainId);
       const verified = await verifyManifest(chainId);
-      if (!verified.ok || manifest.deploymentId !== network.deploymentId || manifest.networkId !== network.networkId) {
+      if (!verified.ok && verified.kind === "unavailable") {
+        unavailable("read_unavailable");
+        continue;
+      }
+      if (!verified.ok || verified.manifest.deploymentId !== network.deploymentId || verified.manifest.networkId !== network.networkId) {
         unavailable("deployment_mismatch");
         await db.onchainOperation.updateMany({ where: { networkId: network.id, status: { in: [...UNRESOLVED] } }, data: { status: "needs_review", errorReason: "DEPLOYMENT_MISMATCH" } });
         continue;
       }
+      const manifest = verified.manifest;
       const client = publicClientOn(chainId);
       const head = await client.getBlockNumber();
       const depth = BigInt(requiredConfirmations(chainId));

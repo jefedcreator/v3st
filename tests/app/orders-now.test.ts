@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { encodeFunctionData } from "viem";
 
 import { POST as previewPOST } from "@/app/api/v1/app/orders/preview/route";
@@ -15,6 +15,7 @@ import { executionService, unpack } from "@/backend/services/execution";
 import { ledgerService } from "@/backend/services/ledger";
 import { acct } from "@/backend/services/ledger/accounts";
 import { hydrexPoolAbi } from "@/backend/services/onchain/abis";
+import * as manifests from "@/backend/services/onchain/manifests";
 import { publicClientFor } from "@/backend/services/onchain/testnet";
 import type { ExecutionPlan } from "@/backend/services/onchain/types";
 import { ratesService } from "@/backend/services/rates";
@@ -121,7 +122,7 @@ async function driveToFinal(handle: Awaited<ReturnType<typeof testnet>>, orderId
 }
 
 describe("customer orders: preview and immediate buy or sell", () => {
-  it("buys now with cash", async () => {
+  it("buys now with cash after deployment verification recovers", async () => {
     const { cookie, handle, stock } = await setupWorld("buy@v3st.test");
     await addMoneyAndComplete(cookie, "10000000", "ord-dep-buy-1");
 
@@ -142,6 +143,18 @@ describe("customer orders: preview and immediate buy or sell", () => {
     expect(order.detail).toBe("This usually takes under a minute.");
     expect(order.can_cancel).toBe(false);
     expect(order.timeline.map((t) => t.label)).toEqual(["Order placed", "Buying shares", "Done"]);
+
+    const saved = await db.customerOrder.findUniqueOrThrow({ where: { id: order.id } });
+    const investment = await db.investment.findUniqueOrThrow({ where: { id: saved.investmentId! } });
+    await executionService.prepare(investment.operationId!);
+    const verify = vi.spyOn(manifests, "verifyManifest")
+      .mockResolvedValueOnce({ ok: false, kind: "unavailable", reason: "RPC unavailable" });
+    try {
+      await expect(executionService.submit(investment.operationId!))
+        .rejects.toMatchObject({ code: "NETWORK_UNHEALTHY" });
+    } finally {
+      verify.mockRestore();
+    }
 
     await driveToFinal(handle, order.id, cookie);
     const done = await callAppRoute(orderGET, {
@@ -425,6 +438,57 @@ describe("customer orders: preview and immediate buy or sell", () => {
     expect(await ledgerService.balance(acct.userStock(userId, stock.id))).toBe(0n);
     expect(await cash()).toBe(before);
   });
+
+  it.each(["prepared", "needs_review"] as const)(
+    "releases an expired unsigned buy in %s after deployment verification fails",
+    async (operationStatus) => {
+      const { cookie, userId, handle, stock } = await setupWorld("verification-outage@v3st.test");
+      await addMoneyAndComplete(cookie, "10000000", "ord-dep-verification-outage");
+      const cash = () => ledgerService.balance(acct.userCash(userId, "testnet"));
+      const before = await cash();
+      const preview = await previewOrder(cookie, stock.id, { side: "buy", amount_kobo: "2000000" });
+      expect(preview.status).toBe(200);
+      const placed = await placeWith(cookie, dataOf<AppOrderPreviewDto>(preview.json).preview_id, "ord-verification-outage", "1357");
+      expect(placed.status).toBe(201);
+      const id = dataOf<AppOrderDto>(placed.json).id;
+      const investment = await db.investment.findUniqueOrThrow({
+        where: { key: `app-order:${userId}:ord-verification-outage:investment` },
+        include: { quote: true },
+      });
+      const operationId = investment.operationId!;
+      await executionService.prepare(operationId);
+
+      const verify = vi.spyOn(manifests, "verifyManifest")
+        .mockResolvedValueOnce({ ok: false, kind: "unavailable", reason: "RPC unavailable" })
+        .mockResolvedValueOnce({ ok: false, kind: "mismatch", reason: "Contract code changed" });
+      try {
+        await expect(executionService.submit(operationId)).rejects.toMatchObject({ code: "NETWORK_UNHEALTHY" });
+        await expect(executionService.submit(operationId)).rejects.toMatchObject({ code: "NETWORK_UNHEALTHY" });
+        expect(await db.onchainOperation.findUniqueOrThrow({ where: { id: operationId } }))
+          .toMatchObject({ status: "prepared", txHash: null });
+
+        // An older worker could put an unsigned operation into review on an RPC failure.
+        if (operationStatus === "needs_review") {
+          await db.onchainOperation.update({
+            where: { id: operationId },
+            data: { status: operationStatus, errorReason: "DEPLOYMENT_MISMATCH" },
+          });
+        }
+        setNow(new Date(investment.quote!.expiresAt.getTime() + 1_000).toISOString());
+        await executionService.progress(operationId);
+        expect(verify).toHaveBeenCalledTimes(2);
+      } finally {
+        verify.mockRestore();
+      }
+
+      await driveToFinal(handle, id, cookie);
+      expect(await db.customerOrder.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "failed" });
+      expect(await db.onchainOperation.findUniqueOrThrow({ where: { id: operationId } }))
+        .toMatchObject({ status: "reverted", errorReason: "QUOTE_EXPIRED", txHash: null });
+      expect(await db.signedPayload.count({ where: { operationId } })).toBe(0);
+      expect(await cash()).toBe(before);
+    },
+  );
 
   it("turns a stale price into a waiting preview", async () => {
     const { cookie, stock } = await setupWorld("stale@v3st.test");

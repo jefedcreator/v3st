@@ -114,13 +114,15 @@ function rpcVia(url: string, chainId: number, method: string, params: unknown[])
 
 const verifiedChains = new Set<number>();
 
+export class RpcChainMismatch extends OnchainPolicyError {}
+
 // The node's reported chain ID must match the target on first use; the check result
 // is cached per chain so steady-state calls pay nothing.
 async function ensureChainVerified(url: string, chainId: number): Promise<void> {
   if (chainId === TESTNET_CHAIN_ID || verifiedChains.has(chainId)) return;
   const reported = (await rpcVia(url, chainId, "eth_chainId", [])) as Hex;
   if (Number(BigInt(reported)) !== chainId) {
-    throw new OnchainPolicyError(`RPC at ${url} reports chain ${reported}, expected ${chainId}`);
+    throw new RpcChainMismatch(`RPC reports chain ${reported}, expected ${chainId}`);
   }
   verifiedChains.add(chainId);
 }

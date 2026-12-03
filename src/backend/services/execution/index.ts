@@ -372,7 +372,7 @@ class ExecutionService {
     }
     if (["finalized", "reverted"].includes(op.status)) return;
 
-    await this.assertDeployment(op);
+    if (op.status === "prepared" && await this.expireUnsignedBuy(op)) return;
 
     // Funding finished before signing. A later transfer can hold the wallet
     // lease while its relayer nonce waits for this signed pair.
@@ -380,6 +380,8 @@ class ExecutionService {
       await this.broadcast(op.id);
       return;
     }
+
+    await this.assertDeployment(op);
 
     try {
       if (op.authorizationId && (op.status === "prepared" || op.status === "signed")) {
@@ -407,10 +409,26 @@ class ExecutionService {
 
   private async failUnsent(operationId: string, reason: string): Promise<boolean> {
     const result = await db.onchainOperation.updateMany({
-      where: { id: operationId, status: { in: ["pending", "prepared"] } },
+      where: {
+        id: operationId,
+        txHash: null,
+        signedPayloadHash: null,
+        relayerNonce: null,
+        OR: [
+          { status: { in: ["pending", "prepared"] } },
+          { status: "needs_review", errorReason: "DEPLOYMENT_MISMATCH" },
+        ],
+      },
       data: { status: "reverted", errorReason: reason },
     });
     return result.count === 1;
+  }
+
+  private async expireUnsignedBuy(op: OnchainOperation): Promise<boolean> {
+    if (!fundsFromLinkedWallet(op) || op.txHash || op.signedPayloadHash || op.relayerNonce !== null) return false;
+    const quote = this.quoteOf(op);
+    if (quote.expiresAt > now()) return false;
+    return withPrivyCash(op.userId, operationChainId(quote), () => this.failUnsent(op.id, "QUOTE_EXPIRED"));
   }
 
   async restoreFailedBuyCash(op: OnchainOperation): Promise<void> {
@@ -542,15 +560,11 @@ class ExecutionService {
         throw new RetryableError("BROADCAST_INTERRUPTED", 1_000);
       }
       const sentHash = await client.sendRawTransaction({ serializedTransaction: serialized });
-      if (chainTarget(chainId).canMine) {
-        // Wait for inclusion: anvil returns the hash before the block is visible to
-        // reads, and an immediate observe would otherwise report a false "unknown".
-        await client.waitForTransactionReceipt({ hash: sentHash });
-      } else {
-        // On a public testnet the relayer cannot mine; wait for the confirmations
-        // required by this network instead of returning before inclusion.
-        await client.waitForTransactionReceipt({ hash: sentHash, confirmations: chainTarget(chainId).confirmations });
-      }
+      // The account checks the approval in the execution transaction. Its
+      // receipt still needs the network's full confirmation depth.
+      const target = chainTarget(chainId);
+      const confirmations = target.canMine || hash === payload.approveHash ? 1 : target.confirmations;
+      await client.waitForTransactionReceipt({ hash: sentHash, confirmations });
     }
     await db.onchainOperation.updateMany({
       where: { id: operationId, status: "signed" },
@@ -754,6 +768,9 @@ class ExecutionService {
     if (current.status === "prepared" || current.status === "signed") {
       await this.submit(operationId);
     }
+    if (current.status === "needs_review" && current.errorReason === "DEPLOYMENT_MISMATCH") {
+      await this.expireUnsignedBuy(current);
+    }
     const after = await db.onchainOperation.findUniqueOrThrow({ where: { id: operationId } });
     if (after.status === "reverted" && after.txHash === null) return;
     if (["broadcast", "confirmed", "unknown", "reverted"].includes(after.status)) {
@@ -776,11 +793,20 @@ class ExecutionService {
 
   private async assertDeployment(op: OnchainOperation): Promise<void> {
     const network = await db.onchainNetwork.findUniqueOrThrow({ where: { id: op.networkId } });
-    const chainId = network.chainId;
-    const manifest = manifestFor(chainId);
-    const verified = await verifyManifest(chainId);
-    if (!verified.ok || network.deploymentId !== manifest.deploymentId || network.networkId !== manifest.networkId) {
-      await db.onchainOperation.update({ where: { id: op.id }, data: { status: "needs_review", errorReason: "DEPLOYMENT_MISMATCH" } });
+    const verified = await verifyManifest(network.chainId);
+    if (!verified.ok && verified.kind === "unavailable") {
+      throw new RetryableError("NETWORK_UNHEALTHY", 2_000);
+    }
+    if (!verified.ok || network.deploymentId !== verified.manifest.deploymentId || network.networkId !== verified.manifest.networkId) {
+      // An unsigned wallet buy can retry within its quote window and expire
+      // through the same cash-release path when that window closes.
+      if (op.status === "prepared" && fundsFromLinkedWallet(op)) {
+        throw new RetryableError("NETWORK_UNHEALTHY", 2_000);
+      }
+      await db.onchainOperation.updateMany({
+        where: { id: op.id, status: op.status, updatedAt: op.updatedAt },
+        data: { status: "needs_review", errorReason: "DEPLOYMENT_MISMATCH" },
+      });
       throw new ServiceUnavailableException("Execution deployment requires reconciliation", "NETWORK_UNHEALTHY");
     }
   }

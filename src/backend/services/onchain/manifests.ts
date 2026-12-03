@@ -7,7 +7,7 @@ import { z } from "zod";
 import { BASE_SEPOLIA_CHAIN_ID, TESTNET_CHAIN_ID } from "@/backend/integrations/onchain-policy";
 import { sha256Hex } from "@/utils";
 
-import { rpcOn } from "./chains";
+import { RpcChainMismatch, rpcOn } from "./chains";
 import { manifestDir, readManifest, settlementAssetKey, testnetService, TestnetError, type TestnetManifest } from "./testnet";
 import type { IntegrationKind } from "./types";
 
@@ -110,37 +110,67 @@ export function ledgerChainFor(chainId: number): string {
   throw new TestnetError(`No ledger namespace for chain ${chainId}`);
 }
 
-export async function verifyManifest(chainId: number): Promise<{ ok: true } | { ok: false; reason: string }> {
-  if (chainId === TESTNET_CHAIN_ID) {
-    const verified = await testnetService.verify(readManifest());
-    return verified.ok ? { ok: true } : { ok: false, reason: verified.reason ?? "unknown" };
-  }
-  let manifest: NetworkManifest;
+type ManifestVerification =
+  | { ok: true; manifest: NetworkManifest }
+  | { ok: false; kind: "mismatch" | "unavailable"; reason: string };
+
+// The investment and operation jobs can verify the same hosted deployment at
+// the same time. Share their outstanding read without caching its result.
+let sepoliaVerification: Promise<ManifestVerification> | undefined;
+
+export function verifyManifest(chainId: number): Promise<ManifestVerification> {
+  if (chainId !== BASE_SEPOLIA_CHAIN_ID) return verifyCurrentManifest(chainId);
+  sepoliaVerification ??= verifyCurrentManifest(chainId).finally(() => {
+    sepoliaVerification = undefined;
+  });
+  return sepoliaVerification;
+}
+
+async function verifyCurrentManifest(chainId: number): Promise<ManifestVerification> {
   try {
-    manifest = manifestFor(chainId);
-  } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : "manifest unreadable" };
-  }
-  try {
+    if (chainId === TESTNET_CHAIN_ID) {
+      const local = readManifest();
+      const verified = await testnetService.verify(local);
+      if (!verified.ok) return { ok: false, kind: "mismatch", reason: verified.reason ?? "unknown" };
+      return { ok: true, manifest: { ...local, external: {} } };
+    }
+    const manifest = manifestFor(chainId);
     // rpcOn routes through the shared per-chain transport (and the chain-ID check),
     // so non-local chains go through their own endpoint and the test transport applies.
     const reported = await rpcOn<Hex>(chainId, "eth_chainId");
     if (Number(BigInt(reported)) !== chainId) {
-      return { ok: false, reason: `node reports chain ${reported}, expected ${chainId}` };
+      return { ok: false, kind: "mismatch", reason: `node reports chain ${reported}, expected ${chainId}` };
     }
     const contracts: Record<string, { address: Address; codeHash?: string }> = { ...manifest.contracts };
     for (const [name, entry] of Object.entries(manifest.external)) {
       contracts[name] = { address: entry.address, codeHash: entry.codeHash };
     }
-    for (const [name, entry] of Object.entries(contracts)) {
-      const code = await rpcOn<Hex>(chainId, "eth_getCode", [entry.address, "latest"]);
-      if (!code || code === "0x") return { ok: false, reason: `contract ${name} missing at ${entry.address}` };
-      if (entry.codeHash && sha256Hex(code) !== entry.codeHash) {
-        return { ok: false, reason: `contract ${name} code hash mismatch at ${entry.address}` };
+    const entries = Object.entries(contracts);
+    const concurrentReads = 4;
+    for (let index = 0; index < entries.length; index += concurrentReads) {
+      const batch = entries.slice(index, index + concurrentReads);
+      const codes = await Promise.all(batch.map(([, entry]) =>
+        rpcOn<unknown>(chainId, "eth_getCode", [entry.address, "latest"]),
+      ));
+      for (const [offset, [name, entry]] of batch.entries()) {
+        const code = codes[offset];
+        if (typeof code !== "string" || !/^0x(?:[a-f0-9]{2})*$/i.test(code)) {
+          return { ok: false, kind: "unavailable", reason: `RPC returned invalid bytecode for ${name}` };
+        }
+        if (code.length === 2) {
+          return { ok: false, kind: "mismatch", reason: `contract ${name} missing at ${entry.address}` };
+        }
+        if (entry.codeHash && sha256Hex(code) !== entry.codeHash) {
+          return { ok: false, kind: "mismatch", reason: `contract ${name} code hash mismatch at ${entry.address}` };
+        }
       }
     }
-    return { ok: true };
+    return { ok: true, manifest };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : "rpc unavailable" };
+    return {
+      ok: false,
+      kind: error instanceof RpcChainMismatch ? "mismatch" : "unavailable",
+      reason: error instanceof Error ? error.message : "rpc unavailable",
+    };
   }
 }
