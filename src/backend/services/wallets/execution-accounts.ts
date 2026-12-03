@@ -71,15 +71,20 @@ export const executionAccounts = {
       throw new NotFoundException("Execution account deployment failed", "NETWORK_UNHEALTHY");
     }
 
-    const profile = await db.custodyProfile.upsert({
-      where: { kind_walletId: { kind: "application_account", walletId: wallet.id } },
-      create: {
+    // PostgreSQL handles the conflict atomically if another caller persisted
+    // the shared profile after awaiting the same deployment receipt.
+    await db.custodyProfile.createMany({
+      data: {
         kind: "application_account",
         label: `application account for ${userId}`,
         walletId: wallet.id,
         deploymentId: manifest.deploymentId,
       },
-      update: {},
+      skipDuplicates: true,
+    });
+    const profile = await db.custodyProfile.findUniqueOrThrow({
+      where: { kind_walletId: { kind: "application_account", walletId: wallet.id } },
+      select: { id: true },
     });
     const accountData: Prisma.ExecutionAccountUncheckedCreateInput = {
       walletId: wallet.id,

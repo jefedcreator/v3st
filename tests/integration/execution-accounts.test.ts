@@ -27,6 +27,8 @@ describe("execution accounts", () => {
       executionAccounts.ensure(user.id, 31337),
     ]);
     expect(b.accountAddress).toBe(a.accountAddress);
+    expect(b.custodyProfileId).toBe(a.custodyProfileId);
+    expect(await db.custodyProfile.count({ where: { walletId: a.wallet.id, kind: "application_account" } })).toBe(1);
     expect(await db.executionAccount.count({ where: { walletId: a.wallet.id } })).toBe(1);
     // The deployment is a stored relayer transaction, so the nonce allocator sees it.
     const deploys = await db.localChainTransfer.findMany({
