@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 
 import { Logo } from "@/components/logo";
@@ -80,7 +81,22 @@ export function SiteFooter(): React.JSX.Element {
           </div>
           <Logo className="footer-lockup" />
         </div>
-        <p className="footer-copy">© 2026 V3ST</p>
+        <div className="footer-copy relative flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <p>© 2026 V3ST</p>
+          <a
+            href="https://www.interacti.xyz/"
+            aria-label="A product of Interacti"
+            className="hover:text-heading inline-flex items-center gap-2 whitespace-nowrap hover:underline"
+          >
+            <span>A product of</span>
+            <Image
+              src="/brand/interacti/logo-white.svg"
+              alt=""
+              width={80}
+              height={18}
+            />
+          </a>
+        </div>
       </div>
     </footer>
   );
